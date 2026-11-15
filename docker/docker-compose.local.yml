@@ -134,14 +134,19 @@ services:
     volumes:
       - ${PHOTOS_ROOT:-${HOME}}:${PHOTOS_ROOT:-${HOME}}:${PHOTOS_MOUNT_MODE:-ro}
       - models:/opt/phalbum/models:ro
-    ports:
-      - 8090:8090
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "api", "-healthcheck"]
       interval: 30s
       timeout: 3s
       start_period: 20s
+
+  nginx:
+    image: nginx:stable-alpine3.24
+    volumes:
+      - ${NGINX_CONF_FILE:-nginx}:/etc/nginx/nginx.conf:ro
+    ports:
+      - 80:80
 
   # Waits for jobs queued by the crawler and indexes them.
   indexer:
@@ -172,6 +177,7 @@ services:
 
 volumes:
   models:
+  nginx:
   seaweedfs-master-volume:
     driver: local
     driver_opts:
