@@ -36,6 +36,10 @@ paths:
         - $ref: "#/components/parameters/Tags"
         - $ref: "#/components/parameters/From"
         - $ref: "#/components/parameters/To"
+        - $ref: "#/components/parameters/MinPx"
+        - $ref: "#/components/parameters/MaxPx"
+        - $ref: "#/components/parameters/MinBytes"
+        - $ref: "#/components/parameters/MaxBytes"
         - $ref: "#/components/parameters/Sort"
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Offset"
@@ -60,6 +64,10 @@ paths:
                 tags: { type: string, description: Comma-separated; all must match }
                 from: { type: string, format: date }
                 to: { type: string, format: date }
+                min_px: { type: integer }
+                max_px: { type: integer }
+                min_bytes: { type: integer, format: int64 }
+                max_bytes: { type: integer, format: int64 }
                 sort: { type: string, enum: [desc, asc] }
                 limit: { type: integer }
                 offset: { type: integer }
@@ -88,15 +96,59 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "404": { $ref: "#/components/responses/NotFound" }
 
+  /api/photos/delete:
+    post:
+      operationId: deletePhotos
+      summary: Delete photos chosen by id or by filter
+      description: |
+        Removes the photos, their tags, thumbnails and stored originals. The crawler won't add them
+        back: their indexing jobs are kept as tombstones. With `trash_sources`, their source files
+        are also moved to `.phalbum-trash` under the photos root (keeping their relative path); the
+        crawler skips that folder, and a file moved back out is indexed again. Source files that
+        changed since they were crawled are left in place.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                photo_ids: { type: array, items: { type: string, format: uuid }, description: "Either this or filter" }
+                filter: { $ref: "#/components/schemas/DeleteFilter" }
+                trash_sources: { type: boolean, default: false, description: "Needs ALLOW_SOURCE_DELETE on the server" }
+                dry_run: { type: boolean, default: false, description: "Only count the photos" }
+      responses:
+        "200":
+          description: The result, or with dry_run the count
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/DeleteResult"
+                  - { type: object, required: [count], properties: { count: { type: integer } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { description: Deleting source files is disabled, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+
+  /api/features:
+    get:
+      operationId: getFeatures
+      summary: Optional features this server has
+      responses:
+        "200": { description: Features, content: { application/json: { schema: { $ref: "#/components/schemas/Features" } } } }
+
   /api/years:
     get:
       operationId: listYears
       summary: Photo counts per capture year, newest first
-      description: Photos without a date are not counted. Accepts the same tag and date filters as listPhotos.
+      description: Photos without a date are not counted. Accepts the same tag, date and size filters as listPhotos.
       parameters:
         - $ref: "#/components/parameters/Tags"
         - $ref: "#/components/parameters/From"
         - $ref: "#/components/parameters/To"
+        - $ref: "#/components/parameters/MinPx"
+        - $ref: "#/components/parameters/MaxPx"
+        - $ref: "#/components/parameters/MinBytes"
+        - $ref: "#/components/parameters/MaxBytes"
       responses:
         "200":
           description: Years
@@ -201,6 +253,10 @@ components:
       schema: { type: string }
     From: { name: from, in: query, description: "Inclusive start date (YYYY-MM-DD or RFC 3339)", schema: { type: string } }
     To: { name: to, in: query, description: "Inclusive end date; a bare date includes the whole day", schema: { type: string } }
+    MinPx: { name: min_px, in: query, description: "Longest side at least this many pixels", schema: { type: integer, minimum: 0 } }
+    MaxPx: { name: max_px, in: query, description: "Longest side under this many pixels", schema: { type: integer, minimum: 0 } }
+    MinBytes: { name: min_bytes, in: query, description: "Original file at least this many bytes", schema: { type: integer, format: int64, minimum: 0 } }
+    MaxBytes: { name: max_bytes, in: query, description: "Original file under this many bytes", schema: { type: integer, format: int64, minimum: 0 } }
     Sort:
       name: sort
       in: query
@@ -257,6 +313,33 @@ components:
         score: { type: number, description: "Similarity, only present for searches" }
         thumbnail_url: { type: string }
         original_url: { type: string }
+    DeleteFilter:
+      type: object
+      description: The same filters as listPhotos; at least one is required. Text and similarity searches can't be used.
+      properties:
+        tags: { type: string, description: Comma-separated; all must match }
+        from: { type: string }
+        to: { type: string }
+        min_px: { type: integer }
+        max_px: { type: integer }
+        min_bytes: { type: integer, format: int64 }
+        max_bytes: { type: integer, format: int64 }
+    DeleteResult:
+      type: object
+      required: [deleted, trashed, failed]
+      properties:
+        deleted: { type: integer }
+        trashed: { type: integer, description: Source files moved to the trash }
+        failed:
+          type: array
+          items: { type: object, required: [id, error], properties: { id: { type: string }, error: { type: string } } }
+    Features:
+      type: object
+      required: [image_search, source_delete, trash_dir]
+      properties:
+        image_search: { type: boolean }
+        source_delete: { type: boolean, description: Deletions can move source files to the trash }
+        trash_dir: { type: string, description: The trash folder's name under the photos root }
     YearCount:
       type: object
       required: [year, photos]

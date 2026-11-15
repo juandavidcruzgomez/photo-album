@@ -62,4 +62,18 @@ func TestS3(t *testing.T) {
 	if string(body) != "hello" {
 		t.Errorf("got %q", body)
 	}
+
+	// Batched delete, including a missing key.
+	if err := s.Put(ctx, key+"-2", "text/plain", []byte("x")); err != nil {
+		t.Fatal(err)
+	}
+	failed, err := s.DeleteMany(ctx, []string{key, key + "-2", "test/missing"})
+	if err != nil || len(failed) != 0 {
+		t.Fatalf("DeleteMany: %v %v", failed, err)
+	}
+	for _, k := range []string{key, key + "-2"} {
+		if _, err := s.Get(ctx, k); !errors.Is(err, ErrNotFound) {
+			t.Errorf("%s after delete: %v", k, err)
+		}
+	}
 }

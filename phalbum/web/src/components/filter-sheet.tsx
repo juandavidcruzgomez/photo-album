@@ -15,15 +15,35 @@ import {
 } from "@/components/ui/sheet"
 import { useIsDesktop } from "@/hooks/use-media-query"
 import { useImageSearch } from "@/lib/image-search"
-import { isSimilaritySearch, useFilters, type Sort } from "@/lib/search-params"
+import {
+  isSimilaritySearch,
+  noSize,
+  sizeFilterCount,
+  useFilters,
+  type Filters,
+  type Sort,
+} from "@/lib/search-params"
 import { cn } from "@/lib/utils"
 
-/** Tag, date and sort filters: a bottom sheet on phones, a side panel on larger screens. */
+type SizeKey = "minPx" | "maxPx" | "minKb" | "maxKb"
+
+const presets: { label: string; patch: Partial<Filters> }[] = [
+  { label: "Icons (< 400 px)", patch: { ...noSize, maxPx: "400" } },
+  { label: "Tiny files (< 50 KB)", patch: { ...noSize, maxKb: "50" } },
+  { label: "Photos (≥ 1000 px)", patch: { ...noSize, minPx: "1000" } },
+]
+
+/** Tag, date, size and sort filters: a bottom sheet on phones, a side panel on larger screens. */
 export default function FilterSheet({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const [filters, setFilters] = useFilters()
   const { image } = useImageSearch()
   const desktop = useIsDesktop()
-  const active = filters.tags.length + (filters.from ? 1 : 0) + (filters.to ? 1 : 0) + (filters.sort === "asc" ? 1 : 0)
+  const active =
+    filters.tags.length +
+    (filters.from ? 1 : 0) +
+    (filters.to ? 1 : 0) +
+    sizeFilterCount(filters) +
+    (filters.sort === "asc" ? 1 : 0)
   const ranked = isSimilaritySearch(filters, !!image)
 
   const toggleTag = (name: string) => {
@@ -38,7 +58,9 @@ export default function FilterSheet({ open, onOpenChange }: { open: boolean; onO
       <SheetContent side={desktop ? "right" : "bottom"} className={cn(!desktop && "max-h-[85dvh] rounded-t-xl")}>
         <SheetHeader>
           <SheetTitle>Filters</SheetTitle>
-          <SheetDescription className="sr-only">Filter photos by tags and dates, and choose the order.</SheetDescription>
+          <SheetDescription className="sr-only">
+            Filter photos by tags, dates and size, and choose the order.
+          </SheetDescription>
         </SheetHeader>
 
         <div className="flex flex-col gap-6 overflow-y-auto px-4">
@@ -84,6 +106,42 @@ export default function FilterSheet({ open, onOpenChange }: { open: boolean; onO
           </section>
 
           <section className="flex flex-col gap-2">
+            <Label>Size</Label>
+            <div className="flex flex-wrap gap-1.5">
+              {presets.map(({ label, patch }) => {
+                const on = (Object.keys(noSize) as SizeKey[]).every((k) => filters[k] === (patch[k] ?? ""))
+                return (
+                  <button
+                    key={label}
+                    type="button"
+                    aria-pressed={on}
+                    onClick={() => setFilters(on ? noSize : patch, { replace: true })}
+                    className={cn(
+                      "h-7 rounded-full border px-3 text-xs transition-colors",
+                      on ? "border-primary bg-primary text-primary-foreground" : "hover:bg-muted",
+                    )}
+                  >
+                    {label}
+                  </button>
+                )
+              })}
+            </div>
+            <SizeRange
+              label="Longest side (px)"
+              min={filters.minPx}
+              max={filters.maxPx}
+              onChange={(minPx, maxPx) => setFilters({ minPx, maxPx }, { replace: true })}
+            />
+            <SizeRange
+              label="File size (KB)"
+              min={filters.minKb}
+              max={filters.maxKb}
+              onChange={(minKb, maxKb) => setFilters({ minKb, maxKb }, { replace: true })}
+            />
+            <p className="text-xs text-muted-foreground">From is included, To is not.</p>
+          </section>
+
+          <section className="flex flex-col gap-2">
             <Label>Order</Label>
             <div className="grid grid-cols-2 gap-1 rounded-lg bg-muted p-1" role="radiogroup">
               {(
@@ -115,12 +173,45 @@ export default function FilterSheet({ open, onOpenChange }: { open: boolean; onO
           <Button
             variant="outline"
             disabled={active === 0}
-            onClick={() => setFilters({ tags: [], from: "", to: "", sort: "desc" })}
+            onClick={() => setFilters({ tags: [], from: "", to: "", ...noSize, sort: "desc" })}
           >
             Clear filters
           </Button>
         </SheetFooter>
       </SheetContent>
     </Sheet>
+  )
+}
+
+function SizeRange({
+  label,
+  min,
+  max,
+  onChange,
+}: {
+  label: string
+  min: string
+  max: string
+  onChange: (min: string, max: string) => void
+}) {
+  const digits = (v: string) => v.replace(/\D/g, "").replace(/^0+/, "")
+  return (
+    <fieldset className="grid grid-cols-2 gap-2">
+      <legend className="col-span-2 mb-1 text-xs text-muted-foreground">{label}</legend>
+      <Input
+        inputMode="numeric"
+        placeholder="From"
+        aria-label={`${label}, from`}
+        value={min}
+        onChange={(e) => onChange(digits(e.target.value), max)}
+      />
+      <Input
+        inputMode="numeric"
+        placeholder="To"
+        aria-label={`${label}, to`}
+        value={max}
+        onChange={(e) => onChange(min, digits(e.target.value))}
+      />
+    </fieldset>
   )
 }

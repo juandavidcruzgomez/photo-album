@@ -1,6 +1,6 @@
 // Package api is the HTTP API used by the web app: photo search (by text,
-// by picture, by similarity), filtering by tags and dates, tag management,
-// and serving thumbnails and originals.
+// by picture, by similarity), filtering by tags, dates and size, tag
+// management, deleting photos, and serving thumbnails and originals.
 package api
 
 import (
@@ -30,6 +30,10 @@ type Library interface {
 	UntagPhoto(ctx context.Context, photoID string, tagID int64) error
 	TagPhotos(ctx context.Context, photoIDs, add []string, remove []int64) error
 	Years(ctx context.Context, q library.Query) ([]library.YearCount, error)
+	SourcesOf(ctx context.Context, ids []string) (map[string][]library.Source, error)
+	DeletePhotos(ctx context.Context, ids, removedPaths, forget []string) ([]library.Deleted, error)
+	MatchingIDs(ctx context.Context, q library.Query, afterID string, limit int) ([]string, error)
+	CountMatching(ctx context.Context, q library.Query) (int, error)
 }
 
 // Embedder computes CLIP embeddings; *embedding.CLIP satisfies it.
@@ -38,11 +42,13 @@ type Embedder interface {
 	EmbedImages(imgs ...image.Image) ([][]float32, error)
 }
 
-// Objects reads from object storage, and writes back objects rebuilt from
-// their source; *storage.S3 satisfies it.
+// Objects reads from object storage, writes back objects rebuilt from
+// their source, and deletes the objects of deleted photos; *storage.S3
+// satisfies it.
 type Objects interface {
 	Get(ctx context.Context, key string) (*storage.Object, error)
 	Put(ctx context.Context, key, contentType string, body []byte) error
+	DeleteMany(ctx context.Context, keys []string) (failed []string, err error)
 }
 
 // Server serves the API.
@@ -57,9 +63,15 @@ type Server struct {
 	// NoImageSearch makes searching by an uploaded picture answer 503, for
 	// servers running without the vision model.
 	NoImageSearch bool
+	// PhotosRoot is the folder tree holding the photos; deleted source
+	// files are moved to a trash folder in it.
+	PhotosRoot string
+	// AllowSourceDelete lets deletions move the source files to the trash.
+	AllowSourceDelete bool
 
 	embedMu  sync.Mutex // CLIP calls are serialized
 	repairMu sync.Mutex // guards repairs.running
+	deleteMu sync.Mutex // one deletion at a time
 	repairs  *repairs
 }
 
@@ -68,9 +80,11 @@ func (s *Server) Handler() http.Handler {
 	s.repairs = newRepairs()
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", s.health)
+	mux.HandleFunc("GET /api/features", s.features)
 	mux.HandleFunc("GET /api/photos", s.listPhotos)
 	mux.HandleFunc("POST /api/photos/search", s.searchByImage)
 	mux.HandleFunc("POST /api/photos/tags", s.tagPhotos)
+	mux.HandleFunc("POST /api/photos/delete", s.deletePhotos)
 	mux.HandleFunc("GET /api/years", s.listYears)
 	mux.HandleFunc("GET /api/photos/{id}", s.getPhoto)
 	mux.HandleFunc("GET /api/photos/{id}/thumbnail", s.thumbnail)
@@ -123,11 +137,14 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 // writeError maps an error to a status code and a JSON body.
 func (s *Server) writeError(w http.ResponseWriter, r *http.Request, err error) {
 	var bad badRequest
+	var forbidden errForbidden
 	status := http.StatusInternalServerError
 	msg := "internal error"
 	switch {
 	case errors.As(err, &bad), errors.Is(err, library.ErrEmptyTag):
 		status, msg = http.StatusBadRequest, err.Error()
+	case errors.As(err, &forbidden):
+		status, msg = http.StatusForbidden, err.Error()
 	case errors.Is(err, library.ErrNotFound), errors.Is(err, storage.ErrNotFound):
 		status, msg = http.StatusNotFound, "not found"
 	case errors.Is(err, library.ErrTagExists):

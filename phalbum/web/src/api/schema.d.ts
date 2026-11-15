@@ -76,6 +76,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/photos/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Delete photos chosen by id or by filter
+         * @description Removes the photos, their tags, thumbnails and stored originals. The crawler won't add them
+         *     back: their indexing jobs are kept as tombstones. With `trash_sources`, their source files
+         *     are also moved to `.phalbum-trash` under the photos root (keeping their relative path); the
+         *     crawler skips that folder, and a file moved back out is indexed again. Source files that
+         *     changed since they were crawled are left in place.
+         */
+        post: operations["deletePhotos"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/features": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Optional features this server has */
+        get: operations["getFeatures"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/years": {
         parameters: {
             query?: never;
@@ -85,7 +126,7 @@ export interface paths {
         };
         /**
          * Photo counts per capture year, newest first
-         * @description Photos without a date are not counted. Accepts the same tag and date filters as listPhotos.
+         * @description Photos without a date are not counted. Accepts the same tag, date and size filters as listPhotos.
          */
         get: operations["listYears"];
         put?: never;
@@ -267,6 +308,35 @@ export interface components {
             thumbnail_url: string;
             original_url: string;
         };
+        /** @description The same filters as listPhotos; at least one is required. Text and similarity searches can't be used. */
+        DeleteFilter: {
+            /** @description Comma-separated; all must match */
+            tags?: string;
+            from?: string;
+            to?: string;
+            min_px?: number;
+            max_px?: number;
+            /** Format: int64 */
+            min_bytes?: number;
+            /** Format: int64 */
+            max_bytes?: number;
+        };
+        DeleteResult: {
+            deleted: number;
+            /** @description Source files moved to the trash */
+            trashed: number;
+            failed: {
+                id: string;
+                error: string;
+            }[];
+        };
+        Features: {
+            image_search: boolean;
+            /** @description Deletions can move source files to the trash */
+            source_delete: boolean;
+            /** @description The trash folder's name under the photos root */
+            trash_dir: string;
+        };
         YearCount: {
             year: number;
             photos: number;
@@ -325,6 +395,14 @@ export interface components {
         From: string;
         /** @description Inclusive end date; a bare date includes the whole day */
         To: string;
+        /** @description Longest side at least this many pixels */
+        MinPx: number;
+        /** @description Longest side under this many pixels */
+        MaxPx: number;
+        /** @description Original file at least this many bytes */
+        MinBytes: number;
+        /** @description Original file under this many bytes */
+        MaxBytes: number;
         /** @description Date order when listing (ignored for similarity searches). Default newest first. */
         Sort: "desc" | "asc";
         Limit: number;
@@ -386,6 +464,14 @@ export interface operations {
                 from?: components["parameters"]["From"];
                 /** @description Inclusive end date; a bare date includes the whole day */
                 to?: components["parameters"]["To"];
+                /** @description Longest side at least this many pixels */
+                min_px?: components["parameters"]["MinPx"];
+                /** @description Longest side under this many pixels */
+                max_px?: components["parameters"]["MaxPx"];
+                /** @description Original file at least this many bytes */
+                min_bytes?: components["parameters"]["MinBytes"];
+                /** @description Original file under this many bytes */
+                max_bytes?: components["parameters"]["MaxBytes"];
                 /** @description Date order when listing (ignored for similarity searches). Default newest first. */
                 sort?: components["parameters"]["Sort"];
                 limit?: components["parameters"]["Limit"];
@@ -432,6 +518,12 @@ export interface operations {
                     from?: string;
                     /** Format: date */
                     to?: string;
+                    min_px?: number;
+                    max_px?: number;
+                    /** Format: int64 */
+                    min_bytes?: number;
+                    /** Format: int64 */
+                    max_bytes?: number;
                     /** @enum {string} */
                     sort?: "desc" | "asc";
                     limit?: number;
@@ -491,6 +583,76 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
+    deletePhotos: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description Either this or filter */
+                    photo_ids?: string[];
+                    filter?: components["schemas"]["DeleteFilter"];
+                    /**
+                     * @description Needs ALLOW_SOURCE_DELETE on the server
+                     * @default false
+                     */
+                    trash_sources?: boolean;
+                    /**
+                     * @description Only count the photos
+                     * @default false
+                     */
+                    dry_run?: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description The result, or with dry_run the count */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeleteResult"] | {
+                        count: number;
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            /** @description Deleting source files is disabled */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getFeatures: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Features */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Features"];
+                };
+            };
+        };
+    };
     listYears: {
         parameters: {
             query?: {
@@ -500,6 +662,14 @@ export interface operations {
                 from?: components["parameters"]["From"];
                 /** @description Inclusive end date; a bare date includes the whole day */
                 to?: components["parameters"]["To"];
+                /** @description Longest side at least this many pixels */
+                min_px?: components["parameters"]["MinPx"];
+                /** @description Longest side under this many pixels */
+                max_px?: components["parameters"]["MaxPx"];
+                /** @description Original file at least this many bytes */
+                min_bytes?: components["parameters"]["MinBytes"];
+                /** @description Original file under this many bytes */
+                max_bytes?: components["parameters"]["MaxBytes"];
             };
             header?: never;
             path?: never;

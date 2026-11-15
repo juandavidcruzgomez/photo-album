@@ -47,6 +47,7 @@ func run() error {
 	textModels := flag.String("text-models", cfg.TextModelsDir, "directory with the multilingual text model; empty uses CLIP's English text model")
 	threads := flag.Int("threads", cfg.OnnxThreads, "ONNX Runtime threads (0 lets it decide)")
 	noVision := flag.Bool("no-vision", cfg.DisableVision, "don't load the vision model, saving memory; disables searching by an uploaded picture")
+	allowSourceDelete := flag.Bool("allow-source-delete", cfg.AllowSourceDelete, "let deletions move the photos' source files to a trash folder under PHOTOS_ROOT")
 	check := flag.Bool("check", false, "check the connections to the database, storage, photos and model files, then exit")
 	healthcheck := flag.Bool("healthcheck", false, "check that the API running at -addr is healthy, then exit")
 	flag.Parse()
@@ -72,6 +73,10 @@ func run() error {
 		return health.Run(context.Background(), os.Stdout,
 			health.Database(*dsn), health.Storage(s3Cfg), health.Photos(cfg.PhotosRoot),
 			health.Files("models", append(clipCfg.Files(), *lib)...))
+	}
+
+	if *allowSourceDelete && cfg.PhotosRoot == "" {
+		return errors.New("deleting source files needs PHOTOS_ROOT")
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -105,6 +110,7 @@ func run() error {
 		Handler: (&api.Server{
 			Library: photos, Embedder: clip, Objects: objects, Static: web.Handler(),
 			Ping: pool.Ping, CORSOrigins: cfg.CORSOrigins, NoImageSearch: *noVision,
+			PhotosRoot: cfg.PhotosRoot, AllowSourceDelete: *allowSourceDelete,
 		}).Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 	}

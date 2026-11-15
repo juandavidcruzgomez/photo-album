@@ -51,8 +51,12 @@ type Settings struct {
 	// on small machines. Searching by an uploaded picture is then unavailable.
 	DisableVision bool
 
-	// PhotosRoot is the folder tree holding the photos. Only used by -check.
+	// PhotosRoot is the folder tree holding the photos. The API moves
+	// deleted source files to a trash folder in it.
 	PhotosRoot string
+	// AllowSourceDelete lets the API move the source files of deleted photos
+	// to the trash. It needs write access to PhotosRoot.
+	AllowSourceDelete bool
 
 	// Search API.
 	APIAddr     string
@@ -74,31 +78,36 @@ func Load() (*Settings, error) {
 	if err != nil {
 		return nil, fmt.Errorf("CLIP_DISABLE_VISION: %w", err)
 	}
+	allowSourceDelete, err := strconv.ParseBool(getenv("ALLOW_SOURCE_DELETE", "false"))
+	if err != nil {
+		return nil, fmt.Errorf("ALLOW_SOURCE_DELETE: %w", err)
+	}
 	onnxThreads, err := strconv.Atoi(getenv("ONNX_THREADS", "0"))
 	if err != nil {
 		return nil, fmt.Errorf("ONNX_THREADS: %w", err)
 	}
 	return &Settings{
-		DatabaseURL:      os.Getenv("DATABASE_URL"),
-		PostgresUser:     os.Getenv("POSTGRES_USER"),
-		PostgresPassword: os.Getenv("POSTGRES_PASSWORD"),
-		PostgresDB:       getenv("POSTGRES_DB", "postgres"),
-		PostgresHost:     getenv("POSTGRES_HOST", "localhost"),
-		PostgresPort:     getenv("POSTGRES_PORT", "5432"),
-		S3Endpoint:       getenv("S3_ENDPOINT", "http://localhost:8333"),
-		S3Region:         getenv("S3_REGION", "us-east-1"),
-		S3Bucket:         getenv("S3_BUCKET", "photos"),
-		S3AccessKey:      os.Getenv("S3_ACCESS_KEY"),
-		S3SecretKey:      os.Getenv("S3_SECRET_KEY"),
-		StoreOriginals:   storeOriginals,
-		OnnxLib:          getenv("ONNX_LIB", "models/libonnxruntime.so.1.31.0"),
-		ModelsDir:        getenv("CLIP_MODELS_DIR", "models/clip-vit-base-patch32"),
-		TextModelsDir:    os.Getenv("CLIP_TEXT_MODELS_DIR"),
-		OnnxThreads:      onnxThreads,
-		DisableVision:    disableVision,
-		PhotosRoot:       os.Getenv("PHOTOS_ROOT"),
-		APIAddr:          getenv("API_ADDR", ":8090"),
-		CORSOrigins:      splitList(getenv("CORS_ORIGINS", "*")),
+		DatabaseURL:       os.Getenv("DATABASE_URL"),
+		PostgresUser:      os.Getenv("POSTGRES_USER"),
+		PostgresPassword:  os.Getenv("POSTGRES_PASSWORD"),
+		PostgresDB:        getenv("POSTGRES_DB", "postgres"),
+		PostgresHost:      getenv("POSTGRES_HOST", "localhost"),
+		PostgresPort:      getenv("POSTGRES_PORT", "5432"),
+		S3Endpoint:        getenv("S3_ENDPOINT", "http://localhost:8333"),
+		S3Region:          getenv("S3_REGION", "us-east-1"),
+		S3Bucket:          getenv("S3_BUCKET", "photos"),
+		S3AccessKey:       os.Getenv("S3_ACCESS_KEY"),
+		S3SecretKey:       os.Getenv("S3_SECRET_KEY"),
+		StoreOriginals:    storeOriginals,
+		OnnxLib:           getenv("ONNX_LIB", "models/libonnxruntime.so.1.31.0"),
+		ModelsDir:         getenv("CLIP_MODELS_DIR", "models/clip-vit-base-patch32"),
+		TextModelsDir:     os.Getenv("CLIP_TEXT_MODELS_DIR"),
+		OnnxThreads:       onnxThreads,
+		DisableVision:     disableVision,
+		PhotosRoot:        os.Getenv("PHOTOS_ROOT"),
+		AllowSourceDelete: allowSourceDelete,
+		APIAddr:           getenv("API_ADDR", ":8090"),
+		CORSOrigins:       splitList(getenv("CORS_ORIGINS", "*")),
 	}, nil
 }
 

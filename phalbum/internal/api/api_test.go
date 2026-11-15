@@ -33,6 +33,28 @@ type fakeLibrary struct {
 	files     library.Files
 	tagged    []string
 	renameErr error
+
+	sources  []library.Source // of photoID
+	matching []string         // ids returned by MatchingIDs
+	batches  []deletion       // DeletePhotos calls
+	queries  int              // SourcesOf and DeletePhotos calls
+}
+
+type deletion struct {
+	ids, removed, forget []string
+}
+
+// deletedIDs is every id passed to DeletePhotos that it found.
+func (f *fakeLibrary) deletedIDs() []string {
+	var out []string
+	for _, b := range f.batches {
+		for _, id := range b.ids {
+			if id == photoID || slices.Contains(f.matching, id) {
+				out = append(out, id)
+			}
+		}
+	}
+	return out
 }
 
 func (f *fakeLibrary) Search(_ context.Context, q library.Query) ([]library.Result, bool, error) {
@@ -52,7 +74,7 @@ func (f *fakeLibrary) Embedding(_ context.Context, id string) ([]float32, error)
 	return axis(1), nil
 }
 func (f *fakeLibrary) Files(_ context.Context, id string) (*library.Files, error) {
-	if id != photoID {
+	if id != photoID && !slices.Contains(f.matching, id) {
 		return nil, library.ErrNotFound
 	}
 	return &f.files, nil
@@ -85,6 +107,38 @@ func (f *fakeLibrary) TagPhotos(_ context.Context, ids, add []string, remove []i
 	return nil
 }
 
+func (f *fakeLibrary) SourcesOf(_ context.Context, ids []string) (map[string][]library.Source, error) {
+	f.queries++
+	out := map[string][]library.Source{}
+	if slices.Contains(ids, photoID) && f.sources != nil {
+		out[photoID] = f.sources
+	}
+	return out, nil
+}
+func (f *fakeLibrary) DeletePhotos(_ context.Context, ids, removed, forget []string) ([]library.Deleted, error) {
+	f.queries++
+	f.batches = append(f.batches, deletion{ids, removed, forget})
+	var out []library.Deleted
+	for _, id := range ids {
+		if id == photoID || slices.Contains(f.matching, id) {
+			out = append(out, library.Deleted{ID: id, ThumbnailKey: "thumbnails/" + id, OriginalKey: "originals/" + id})
+		}
+	}
+	return out, nil
+}
+func (f *fakeLibrary) MatchingIDs(_ context.Context, q library.Query, after string, limit int) ([]string, error) {
+	f.lastQuery = q
+	i := 0
+	if after != "" {
+		i = slices.Index(f.matching, after) + 1
+	}
+	return f.matching[i:min(i+limit, len(f.matching))], nil
+}
+func (f *fakeLibrary) CountMatching(_ context.Context, q library.Query) (int, error) {
+	f.lastQuery = q
+	return len(f.matching), nil
+}
+
 func (f *fakeLibrary) Years(_ context.Context, q library.Query) ([]library.YearCount, error) {
 	f.lastQuery = q
 	return []library.YearCount{{Year: 2024, Photos: 3}, {Year: 2022, Photos: 1}}, nil
@@ -109,10 +163,12 @@ func (e *fakeEmbedder) EmbedImages(imgs ...image.Image) ([][]float32, error) {
 
 // fakeObjects is an object store whose reads of keys in fail return an error.
 type fakeObjects struct {
-	mu   sync.Mutex
-	data map[string]string
-	fail map[string]bool
-	puts []string
+	mu          sync.Mutex
+	data        map[string]string
+	fail        map[string]bool
+	puts        []string
+	deletes     []string
+	deleteCalls int
 }
 
 func newObjects(data map[string]string) *fakeObjects {
@@ -139,6 +195,17 @@ func (o *fakeObjects) Put(_ context.Context, key, _ string, body []byte) error {
 	delete(o.fail, key)
 	o.puts = append(o.puts, key)
 	return nil
+}
+
+func (o *fakeObjects) DeleteMany(_ context.Context, keys []string) ([]string, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	for _, k := range keys {
+		delete(o.data, k)
+	}
+	o.deletes = append(o.deletes, keys...)
+	o.deleteCalls++
+	return nil, nil
 }
 
 // waitPut waits for a background write of key.

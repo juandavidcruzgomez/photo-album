@@ -1,7 +1,9 @@
-import { Tag as TagIcon, TagsIcon, X } from "lucide-react"
+import { useState } from "react"
+import { Tag as TagIcon, TagsIcon, Trash2, X } from "lucide-react"
 
-import { useBulkTag } from "@/api/queries"
+import { useBulkTag, type DeleteTarget } from "@/api/queries"
 import type { Photo, TagRef } from "@/api/types"
+import { DeleteDialog } from "@/components/delete-dialog"
 import { TagPicker } from "@/components/tag-picker"
 import { Button } from "@/components/ui/button"
 import {
@@ -19,10 +21,11 @@ interface SelectionBarProps {
   allSelected: boolean
 }
 
-/** Actions on the selected photos: add or remove a tag on all of them. */
+/** Actions on the selected photos: add or remove a tag on all of them, or delete them. */
 export default function SelectionBar({ selected, onClear, onSelectAll, allSelected }: SelectionBarProps) {
   const bulk = useBulkTag()
   const ids = selected.map((p) => p.id)
+  const [deleting, setDeleting] = useState<DeleteTarget | null>(null)
 
   // Tags on at least one selected photo, with how many have it.
   const present = new Map<number, { tag: TagRef; count: number }>()
@@ -67,12 +70,22 @@ export default function SelectionBar({ selected, onClear, onSelectAll, allSelect
             ))}
           </DropdownMenuContent>
         </DropdownMenu>
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => setDeleting({ ids })}
+          aria-label="Delete selected"
+          className="text-destructive hover:text-destructive"
+        >
+          <Trash2 /> <span className="hidden sm:inline">Delete</span>
+        </Button>
         <TagPicker align="end" onPick={(name) => bulk.mutate({ photo_ids: ids, add: [name] })}>
           <Button size="sm" disabled={bulk.isPending}>
             <TagIcon /> Add tag
           </Button>
         </TagPicker>
       </div>
+      <DeleteDialog target={deleting} onClose={() => setDeleting(null)} onDeleted={onClear} />
     </div>
   )
 }

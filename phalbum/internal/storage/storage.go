@@ -138,3 +138,42 @@ func (s *S3) Get(ctx context.Context, key string) (*Object, error) {
 	}
 	return &Object{Body: out.Body, Size: aws.ToInt64(out.ContentLength), ContentType: aws.ToString(out.ContentType)}, nil
 }
+
+// maxDeleteKeys is how many keys one DeleteObjects request may carry.
+const maxDeleteKeys = 1000
+
+// DeleteMany removes objects, up to 1000 per request. Missing objects are
+// not an error. It returns the keys that couldn't be deleted, with the
+// first error.
+func (s *S3) DeleteMany(ctx context.Context, keys []string) (failed []string, err error) {
+	for len(keys) > 0 {
+		n := min(len(keys), maxDeleteKeys)
+		batch := keys[:n]
+		keys = keys[n:]
+		ids := make([]types.ObjectIdentifier, len(batch))
+		for i := range batch {
+			ids[i] = types.ObjectIdentifier{Key: &batch[i]}
+		}
+		out, e := s.client.DeleteObjects(ctx, &s3.DeleteObjectsInput{
+			Bucket: &s.bucket,
+			Delete: &types.Delete{Objects: ids, Quiet: aws.Bool(true)},
+		})
+		if e != nil {
+			failed = append(failed, batch...)
+			if err == nil {
+				err = fmt.Errorf("deleting %d objects: %w", len(batch), e)
+			}
+			continue
+		}
+		for _, oe := range out.Errors {
+			if aws.ToString(oe.Code) == "NoSuchKey" {
+				continue
+			}
+			failed = append(failed, aws.ToString(oe.Key))
+			if err == nil {
+				err = fmt.Errorf("deleting %s: %s", aws.ToString(oe.Key), aws.ToString(oe.Message))
+			}
+		}
+	}
+	return failed, err
+}

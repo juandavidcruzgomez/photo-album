@@ -142,27 +142,36 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request, imageEmb []float
 	writeJSON(w, http.StatusOK, resp)
 }
 
-// parseFilters reads tags, from, to, sort, limit and offset.
+// parseFilters reads tags, from, to, the size bounds, sort, limit and
+// offset.
 func parseFilters(r *http.Request) (library.Query, error) {
-	q := library.Query{Limit: defaultLimit}
 	if err := r.ParseForm(); err != nil {
-		return q, errBadRequest("invalid query: " + err.Error())
+		return library.Query{Limit: defaultLimit}, errBadRequest("invalid query: " + err.Error())
 	}
-	for _, v := range r.Form["tags"] {
+	return filtersFrom(r.Form)
+}
+
+// sizeParams are the size bounds' parameter names.
+var sizeParams = []string{"min_px", "max_px", "min_bytes", "max_bytes"}
+
+// filtersFrom builds a query from form values; see parseFilters.
+func filtersFrom(form url.Values) (library.Query, error) {
+	q := library.Query{Limit: defaultLimit}
+	for _, v := range form["tags"] {
 		for _, t := range strings.Split(v, ",") {
 			if t = strings.TrimSpace(t); t != "" {
 				q.Tags = append(q.Tags, t)
 			}
 		}
 	}
-	if v := r.FormValue("from"); v != "" {
+	if v := form.Get("from"); v != "" {
 		t, err := parseDate(v)
 		if err != nil {
 			return q, errBadRequest("from: " + err.Error())
 		}
 		q.From = &t
 	}
-	if v := r.FormValue("to"); v != "" {
+	if v := form.Get("to"); v != "" {
 		t, err := parseDate(v)
 		if err != nil {
 			return q, errBadRequest("to: " + err.Error())
@@ -174,7 +183,30 @@ func parseFilters(r *http.Request) (library.Query, error) {
 		}
 		q.Before = &t
 	}
-	switch r.FormValue("sort") {
+	sizes := make([]int64, len(sizeParams))
+	for i, name := range sizeParams {
+		v := form.Get(name)
+		if v == "" {
+			continue
+		}
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || n < 0 {
+			return q, errBadRequest(name + ": not a positive number")
+		}
+		sizes[i] = n
+	}
+	if sizes[0] > 0 && sizes[1] > 0 && sizes[0] >= sizes[1] {
+		return q, errBadRequest("min_px must be less than max_px")
+	}
+	if sizes[2] > 0 && sizes[3] > 0 && sizes[2] >= sizes[3] {
+		return q, errBadRequest("min_bytes must be less than max_bytes")
+	}
+	if sizes[0] > math.MaxInt32 || sizes[1] > math.MaxInt32 {
+		return q, errBadRequest("pixel bounds are too large")
+	}
+	q.MinPixels, q.MaxPixels = int(sizes[0]), int(sizes[1])
+	q.MinBytes, q.MaxBytes = sizes[2], sizes[3]
+	switch form.Get("sort") {
 	case "", "desc":
 	case "asc":
 		q.Ascending = true
@@ -182,11 +214,11 @@ func parseFilters(r *http.Request) (library.Query, error) {
 		return q, errBadRequest(`sort: use "asc" or "desc"`)
 	}
 	var err error
-	if q.Limit, err = intParam(r, "limit", defaultLimit); err != nil {
+	if q.Limit, err = intParam(form, "limit", defaultLimit); err != nil {
 		return q, err
 	}
 	q.Limit = min(max(q.Limit, 1), maxLimit)
-	if q.Offset, err = intParam(r, "offset", 0); err != nil {
+	if q.Offset, err = intParam(form, "offset", 0); err != nil {
 		return q, err
 	}
 	q.Offset = max(q.Offset, 0)
@@ -204,8 +236,8 @@ func parseDate(v string) (time.Time, error) {
 	return time.Time{}, fmt.Errorf("%q is not a date (use YYYY-MM-DD)", v)
 }
 
-func intParam(r *http.Request, name string, fallback int) (int, error) {
-	v := r.FormValue(name)
+func intParam(form url.Values, name string, fallback int) (int, error) {
+	v := form.Get(name)
 	if v == "" {
 		return fallback, nil
 	}

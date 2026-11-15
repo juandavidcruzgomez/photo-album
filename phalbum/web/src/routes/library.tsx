@@ -1,16 +1,17 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { useLocation, useRoute, useSearch } from "wouter"
-import { ImageOff, Loader2 } from "lucide-react"
+import { ImageOff, Loader2, Trash2 } from "lucide-react"
 
-import { usePhotos, useYears } from "@/api/queries"
+import { usePhotos, useYears, type DeleteTarget } from "@/api/queries"
 import type { Photo } from "@/api/types"
 import { ActiveFilters } from "@/components/active-filters"
+import { DeleteDialog } from "@/components/delete-dialog"
 import { PhotoGrid, type PhotoGridHandle } from "@/components/photo-grid"
 import { Button } from "@/components/ui/button"
 import { YearNav } from "@/components/year-nav"
 import { useIsDesktop } from "@/hooks/use-media-query"
 import { useImageSearch } from "@/lib/image-search"
-import { isSimilaritySearch, useFilters } from "@/lib/search-params"
+import { hasFilters, isSimilaritySearch, useFilters } from "@/lib/search-params"
 import { cn } from "@/lib/utils"
 
 const Viewer = lazy(() => import("@/components/viewer"))
@@ -26,7 +27,7 @@ export default function Library() {
   const query = usePhotos(filters, image)
   const { hasNextPage, isFetchingNextPage, fetchNextPage } = query
   const photos = useMemo(() => query.data?.pages.flatMap((p) => p.photos) ?? [], [query.data])
-  const years = useYears(filters.tags)
+  const years = useYears(filters)
   const yearCounts = useMemo(() => new Map(years.data?.map((y) => [y.year, y.photos])), [years.data])
 
   const [, params] = useRoute("/photo/:id")
@@ -110,9 +111,26 @@ export default function Library() {
   }
   const showYears = !ranked && (years.data?.length ?? 0) > 1
 
+  // --- Deleting everything that matches -----------------------------------
+  // Only for plain filters: a similarity search ranks the whole library.
+  const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null)
+  const canDeleteMatching = !ranked && hasFilters(filters) && photos.length > 0
+
   return (
     <>
-      <ActiveFilters />
+      <ActiveFilters>
+        {canDeleteMatching && (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-7 shrink-0 rounded-full text-destructive hover:text-destructive"
+            onClick={() => setDeleteTarget({ filters })}
+          >
+            <Trash2 /> Delete all matching…
+          </Button>
+        )}
+      </ActiveFilters>
+      <DeleteDialog target={deleteTarget} onClose={() => setDeleteTarget(null)} />
       <div className={cn("px-0.5 pb-24 sm:px-2 md:px-4", showYears && desktop && "pr-14 md:pr-14")}>
         {query.isPending ? (
           <div className="grid place-items-center py-24 text-muted-foreground">
@@ -125,7 +143,7 @@ export default function Library() {
             </Button>
           </Empty>
         ) : photos.length === 0 ? (
-          <Empty title="No photos" detail={ranked || filters.tags.length || filters.from || filters.to ? "Nothing matches these filters." : "The library is empty. Run the crawler and indexer to add photos."} />
+          <Empty title="No photos" detail={ranked || hasFilters(filters) ? "Nothing matches these filters." : "The library is empty. Run the crawler and indexer to add photos."} />
         ) : (
           <div className={cn("transition-opacity", query.isPlaceholderData && "opacity-60")}>
             <PhotoGrid

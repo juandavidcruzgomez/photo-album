@@ -9,7 +9,7 @@ import {
 } from "@tanstack/react-query"
 import { toast } from "sonner"
 
-import type { Filters } from "@/lib/search-params"
+import { filterParams, type Filters } from "@/lib/search-params"
 import { api, ApiError, unwrap } from "./client"
 import type { PhotoDetail, PhotoList, TagRef } from "./types"
 
@@ -18,17 +18,15 @@ const PAGE_SIZE = 100
 const fileKey = (f: File) => `${f.name}:${f.size}:${f.lastModified}`
 
 export function photosKey(f: Filters, image: File | null) {
-  const { q, similar, tags, from, to, sort } = f
-  return ["photos", { q, similar, tags, from, to, sort }, image && fileKey(image)] as const
+  const { q, similar, tags, from, to, minPx, maxPx, minKb, maxKb, sort } = f
+  return ["photos", { q, similar, tags, from, to, minPx, maxPx, minKb, maxKb, sort }, image && fileKey(image)] as const
 }
 
 async function fetchPhotos(f: Filters, image: File | null, offset: number, signal: AbortSignal): Promise<PhotoList> {
   const query = {
     q: f.q || undefined,
     similar_to: f.similar || undefined,
-    tags: f.tags.length ? f.tags.join(",") : undefined,
-    from: f.from || undefined,
-    to: f.to || undefined,
+    ...filterParams(f),
     sort: f.sort === "asc" ? ("asc" as const) : undefined,
     limit: PAGE_SIZE,
     offset,
@@ -73,21 +71,88 @@ export function useTags() {
   })
 }
 
-/** Photo counts per year; only the tag filter applies, so every year stays reachable. */
-export function useYears(tags: string[]) {
+/** Photo counts per year; only the tag and size filters apply, so every year stays reachable. */
+export function useYears(f: Filters) {
+  const { tags, min_px, max_px, min_bytes, max_bytes } = filterParams(f)
+  const query = { tags, min_px, max_px, min_bytes, max_bytes }
   return useQuery({
-    queryKey: ["years", tags],
-    queryFn: async ({ signal }) =>
-      (
-        await unwrap(
-          api.GET("/api/years", {
-            params: { query: { tags: tags.length ? tags.join(",") : undefined } },
-            signal,
-          }),
-        )
-      ).years,
+    queryKey: ["years", query],
+    queryFn: async ({ signal }) => (await unwrap(api.GET("/api/years", { params: { query }, signal }))).years,
     staleTime: 5 * 60_000,
   })
+}
+
+/** What this server supports; they don't change while it runs. */
+export function useFeatures() {
+  return useQuery({
+    queryKey: ["features"],
+    queryFn: ({ signal }) => unwrap(api.GET("/api/features", { signal })),
+    staleTime: Infinity,
+  })
+}
+
+// --- Deleting ---------------------------------------------------------------
+
+/** Which photos to delete: these ids, or every photo matching the filters. */
+export type DeleteTarget = { ids: string[] } | { filters: Filters }
+
+function deleteBody(target: DeleteTarget) {
+  if ("ids" in target) return { photo_ids: target.ids }
+  const { tags, from, to, min_px, max_px, min_bytes, max_bytes } = filterParams(target.filters)
+  return { filter: { tags, from, to, min_px, max_px, min_bytes, max_bytes } }
+}
+
+/** How many photos a filter delete would remove. */
+export function useDeleteCount(target: DeleteTarget | null) {
+  return useQuery({
+    queryKey: ["delete-count", target && deleteBody(target)],
+    queryFn: async () => {
+      const res = await unwrap(api.POST("/api/photos/delete", { body: { ...deleteBody(target!), dry_run: true } }))
+      return "count" in res ? res.count : 0
+    },
+    enabled: !!target && !("ids" in target),
+    staleTime: 0,
+    gcTime: 0,
+  })
+}
+
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`
+
+export function useDeletePhotos() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: async ({ target, trash }: { target: DeleteTarget; trash: boolean }) => {
+      const res = await unwrap(api.POST("/api/photos/delete", { body: { ...deleteBody(target), trash_sources: trash } }))
+      if (!("deleted" in res)) throw new Error("unexpected response")
+      return res
+    },
+    onSuccess: (res, { target }) => {
+      const failed = new Set(res.failed.map((f) => f.id))
+      // Drop deleted photos from the loaded pages right away; for filter
+      // deletes the ids aren't known, so the refetch below catches them.
+      if ("ids" in target) removePhotos(qc, new Set(target.ids.filter((id) => !failed.has(id))))
+      qc.invalidateQueries({ queryKey: ["photos"] })
+      qc.invalidateQueries({ queryKey: ["years"] })
+      qc.invalidateQueries({ queryKey: ["tags"] })
+      let msg = `Deleted ${plural(res.deleted, "photo")}`
+      if (res.trashed) msg += `, moved ${plural(res.trashed, "file")} to the trash`
+      if (failed.size) {
+        toast.warning(`${msg}. ${plural(failed.size, "photo")} couldn't be deleted: ${res.failed[0].error}`)
+      } else {
+        toast.success(msg)
+      }
+    },
+    onError: (err) => toast.error(`Couldn't delete: ${err.message}`),
+  })
+}
+
+/** Removes photos from every loaded page, e.g. right after deleting them. */
+export function removePhotos(qc: QueryClient, ids: Set<string>) {
+  qc.setQueriesData<InfiniteData<PhotoList>>({ queryKey: ["photos"] }, (data) => {
+    if (!data) return data
+    return { ...data, pages: data.pages.map((page) => ({ ...page, photos: page.photos.filter((p) => !ids.has(p.id)) })) }
+  })
+  ids.forEach((id) => qc.removeQueries({ queryKey: ["photo", id] }))
 }
 
 // --- Tag mutations ----------------------------------------------------------

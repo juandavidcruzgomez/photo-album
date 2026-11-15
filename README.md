@@ -12,7 +12,8 @@ without tagging anything first.
   the indexing whenever it's on.
 
 **Contents:** [Architecture](#architecture) · [Quick start](#quick-start) ·
-[Raspberry Pi + PC](#raspberry-pi--pc) · [Configuration](#configuration) ·
+[Raspberry Pi + PC](#raspberry-pi--pc) · [Deleting photos](#deleting-photos) ·
+[Configuration](#configuration) ·
 [Development](#development) · [SeaweedFS](#seaweedfs)
 
 ## Architecture
@@ -227,11 +228,13 @@ generated from it. Everything is under `/api`:
 | Endpoint | Purpose |
 |---|---|
 | `GET /health` | Liveness: the database is reachable |
-| `GET /photos` | List or search: `q`, `similar_to`, `tags`, `from`, `to`, `sort`, `limit`, `offset` |
+| `GET /photos` | List or search: `q`, `similar_to`, `tags`, `from`, `to`, `min_px`, `max_px`, `min_bytes`, `max_bytes`, `sort`, `limit`, `offset` |
 | `POST /photos/search` | Search with an uploaded picture, up to 20 MB, plus the same filters |
 | `GET /photos/{id}`, `/thumbnail`, `/original` | A photo's details and images |
 | `POST /photos/{id}/tags`, `DELETE /photos/{id}/tags/{tagID}` | Tag or untag one photo |
 | `POST /photos/tags` | Tag several photos at once |
+| `POST /photos/delete` | Delete photos by id or by filter, optionally trashing their source files; `dry_run` counts them |
+| `GET /features` | Which optional features the server has (image search, source deletion) |
 | `GET /years` | Photo counts per year, for the year jump bar |
 | `GET`/`POST /tags`, `PATCH`/`DELETE /tags/{id}` | Manage tags |
 
@@ -244,6 +247,8 @@ Query for data and wouter for routing. `npm run build` writes `web/dist`, which 
 - All search filters live in the URL, so any search can be bookmarked or shared.
 - Select several photos by long-pressing on touch, or with the check mark or shift-click on desktop.
 - Tags are managed at `/tags`. `/admin` is reserved for a future administration UI.
+- Filter by size, using the longest side in pixels or the file size, to find icons and other small
+  images, then delete them. See [Deleting photos](#deleting-photos).
 
 ### Deployment layouts
 
@@ -335,7 +340,8 @@ phalbum/
 │   ├── library/      Photos, tags and search (owns its schema)
 │   ├── repair/       Rebuilds thumbnails and originals from source files
 │   ├── settings/     Configuration from the environment and .env
-│   └── storage/      S3 client
+│   ├── storage/      S3 client
+│   └── trash/        Moves deleted source files to .phalbum-trash
 ├── api/openapi.yaml  API contract
 ├── scripts/          Model download
 ├── web/              React app
@@ -514,6 +520,22 @@ cd docker/pc
 docker compose run --rm indexer -retry-failed -once
 ```
 
+## Deleting photos
+
+Delete photos from the viewer, from a selection, or with **Delete all matching…**, which deletes
+every photo that matches the current tag, date and size filters. For example, the **Icons
+(< 400 px)** size preset selects icons. A deletion removes the photo, its tags and its objects in
+S3. It keeps the photo's indexing job as a tombstone, so later crawls don't add it back.
+
+When `ALLOW_SOURCE_DELETE` is on, the dialog also offers to move the source files to the trash.
+Every known copy is moved to `PHOTOS_ROOT/.phalbum-trash/` and keeps its folders. The crawler
+skips that folder.
+- **To restore** a file, move it back and re-crawl. Its job was removed along with it, so it is
+  indexed again.
+- **To free the space**, empty the trash folder yourself.
+- **Changed files are left in place.** If a file's size or modification time differs from what the
+  crawler recorded, it isn't moved.
+
 ## Configuration
 
 All programs read the environment, optionally seeded from a `.env` file in the current or parent
@@ -529,7 +551,8 @@ directory. Values already in the environment win.
 | `S3_REGION`, `S3_BUCKET` | `us-east-1`, `photos` | api, indexer | The bucket is created if missing |
 | `S3_ACCESS_KEY`, `S3_SECRET_KEY` | | api, indexer | Empty means anonymous access |
 | `STORE_ORIGINALS` | `false` | indexer | Also copy originals to S3 |
-| `PHOTOS_ROOT` | | `-check` | Photos folder to verify |
+| `PHOTOS_ROOT` | | api, `-check` | Photos folder; deleted source files go to its `.phalbum-trash` |
+| `ALLOW_SOURCE_DELETE` | `false` | api | Let deletions move source files to the trash. Needs write access to `PHOTOS_ROOT` (`PHOTOS_MOUNT_MODE=rw` in the compose files) |
 | `ONNX_LIB` | `models/libonnxruntime.so.1.31.0` | api, indexer | ONNX Runtime library |
 | `CLIP_MODELS_DIR` | `models/clip-vit-base-patch32` | api, indexer | CLIP model files |
 | `CLIP_TEXT_MODELS_DIR` | | api | Multilingual text model; empty uses CLIP's English one. The Docker image sets it |

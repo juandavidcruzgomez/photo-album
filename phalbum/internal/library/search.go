@@ -23,8 +23,12 @@ type Query struct {
 	From      *time.Time // captured_at >= From
 	Before    *time.Time // captured_at < Before
 	Ascending bool       // oldest first when listing; ignored when ranking by similarity
-	Limit     int
-	Offset    int
+	// Size bounds; 0 means no bound. Pixels are the longest side, bytes the
+	// original file's size. Mins are inclusive, maxes exclusive.
+	MinPixels, MaxPixels int
+	MinBytes, MaxBytes   int64
+	Limit                int
+	Offset               int
 }
 
 // TagRef is a tag as attached to a photo.
@@ -145,6 +149,18 @@ func whereClause(q Query, arg func(any) string) string {
 	}
 	if q.Before != nil {
 		where = append(where, "p.captured_at < "+arg(*q.Before))
+	}
+	if q.MinPixels > 0 {
+		where = append(where, "GREATEST(p.width, p.height) >= "+arg(q.MinPixels))
+	}
+	if q.MaxPixels > 0 {
+		where = append(where, "GREATEST(p.width, p.height) < "+arg(q.MaxPixels))
+	}
+	if q.MinBytes > 0 {
+		where = append(where, "p.size >= "+arg(q.MinBytes))
+	}
+	if q.MaxBytes > 0 {
+		where = append(where, "p.size < "+arg(q.MaxBytes))
 	}
 	if len(where) == 0 {
 		return ""

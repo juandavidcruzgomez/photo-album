@@ -129,6 +129,11 @@ services:
   api:
     <<: *phalbum
     entrypoint: ["api"]
+    # PHOTOS_MOUNT_MODE=rw, with ALLOW_SOURCE_DELETE=true in phalbum/.env, lets
+    # deletions move source files to PHOTOS_ROOT/.phalbum-trash.
+    volumes:
+      - ${PHOTOS_ROOT:-${HOME}}:${PHOTOS_ROOT:-${HOME}}:${PHOTOS_MOUNT_MODE:-ro}
+      - models:/opt/phalbum/models:ro
     ports:
       - 8090:8090
     restart: unless-stopped
