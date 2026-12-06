@@ -7,12 +7,15 @@
 # Find and rebuild missing or corrupted thumbnails and originals: run scrub
 # from docker/pc instead, since the Pi doesn't have the memory for it.
 #
-# Memory: a Pi 3 has less RAM than the limits below add up to. So no container
-# may swap (memswap_limit = mem_limit): one that hits its limit is killed and
-# restarted instead of dragging the whole Pi into swap. When the Pi itself runs
-# short, oom_score_adj makes the kernel kill the api or a tool first, never
-# Postgres or SeaweedFS in the middle of a write. stop_grace_period gives both
-# time to flush on `docker compose down` or a restart.
+# Memory: a Pi 3 has 905 MB and the OS keeps about 200 MB, so the limits below
+# must stay within what's left. If they don't, the Pi runs out before any
+# container reaches its limit; with zram swap the kernel then thrashes instead
+# of killing anything, and the hardware watchdog resets the Pi with nothing in
+# the logs. No container may swap (memswap_limit = mem_limit): one that hits
+# its limit is killed and restarted instead. When the Pi itself runs short,
+# oom_score_adj makes the kernel kill the api or a tool first, never Postgres
+# or SeaweedFS in the middle of a write. stop_grace_period gives both time to
+# flush on `docker compose down` or a restart.
 
 name: phalbum-rpi
 
@@ -49,8 +52,9 @@ services:
   db:
     image: pgvector/pgvector:pg14
     restart: unless-stopped
-    mem_limit: 256m
-    memswap_limit: 256m
+    # Uses ~80 MB (64 MB of it shared_buffers); the rest is page cache.
+    mem_limit: 192m
+    memswap_limit: 192m
     oom_score_adj: -500
     stop_grace_period: 60s
     shm_size: 64mb
@@ -136,15 +140,22 @@ services:
       S3_ACCESS_KEY: ${S3_ACCESS_KEY:?}
       S3_SECRET_KEY: ${S3_SECRET_KEY:?}
       ONNX_THREADS: ${ONNX_THREADS:-2}
-      CLIP_DISABLE_VISION: ${CLIP_DISABLE_VISION:-false}
+      # The vision model alone would take a large part of the api's memory.
+      # Without it, only searching by an uploaded picture is unavailable.
+      CLIP_DISABLE_VISION: ${CLIP_DISABLE_VISION:-true}
       ALLOW_SOURCE_DELETE: ${ALLOW_SOURCE_DELETE:-false}
+      # Makes the Go GC return the memory of decoded photos (tens of MB each)
+      # before the heap grows; ONNX Runtime's memory is outside this limit.
+      GOMEMLIMIT: ${API_GOMEMLIMIT:-160MiB}
     # Read-write only when deleting may move source files to the trash.
     volumes:
       - ${PHOTOS_ROOT:?}:${PHOTOS_ROOT:?}:${PHOTOS_MOUNT_MODE:-ro}
       - models:/opt/phalbum/models:ro
     restart: unless-stopped
-    mem_limit: 600m
-    memswap_limit: 600m
+    # The text model, plus up to two photos decoded at once when thumbnails
+    # are rebuilt (50-100 MB each).
+    mem_limit: 400m
+    memswap_limit: 400m
     oom_score_adj: 300
     stop_grace_period: 20s
     healthcheck:

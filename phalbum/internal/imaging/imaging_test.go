@@ -6,6 +6,8 @@ import (
 	"image/color"
 	"image/jpeg"
 	"testing"
+
+	"golang.org/x/image/draw"
 )
 
 var red = color.RGBA{255, 0, 0, 255}
@@ -51,6 +53,35 @@ func TestShrink(t *testing.T) {
 		t.Errorf("small image resized to %v", small.Bounds().Size())
 	}
 }
+
+// TestShrinkYCbCrMatchesDirectScale checks that box-averaging a JPEG-like
+// image first gives the same picture as scaling it directly.
+func TestShrinkYCbCrMatchesDirectScale(t *testing.T) {
+	r := image.Rect(10, 20, 10+2400, 20+1601) // odd size, non-zero origin
+	src := image.NewYCbCr(r, image.YCbCrSubsampleRatio420)
+	for y := r.Min.Y; y < r.Max.Y; y++ {
+		for x := r.Min.X; x < r.Max.X; x++ {
+			src.Y[src.YOffset(x, y)] = uint8((x + y) / 16)
+			ci := src.COffset(x, y)
+			src.Cb[ci], src.Cr[ci] = uint8(x/10), uint8(255-y/7)
+		}
+	}
+	got := Shrink(src, 200)
+	if got.Bounds().Dx() != 299 || got.Bounds().Dy() != 200 {
+		t.Fatalf("Shrink size %v, want 299x200", got.Bounds().Size())
+	}
+	want := image.NewRGBA(got.Bounds())
+	draw.CatmullRom.Scale(want, want.Bounds(), src, r, draw.Src, nil)
+	worst := 0
+	for i := range got.Pix {
+		worst = max(worst, abs(int(got.Pix[i])-int(want.Pix[i])))
+	}
+	if worst > 8 {
+		t.Errorf("box-shrunk image differs from direct scaling by up to %d levels", worst)
+	}
+}
+
+func abs(v int) int { return max(v, -v) }
 
 func TestThumbnail(t *testing.T) {
 	data, err := Thumbnail(image.NewRGBA(image.Rect(0, 0, 1000, 600)), 512)

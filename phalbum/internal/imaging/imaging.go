@@ -5,6 +5,7 @@ package imaging
 import (
 	"bytes"
 	"image"
+	"image/color"
 	"image/jpeg"
 
 	_ "image/gif"
@@ -32,9 +33,49 @@ func Shrink(img image.Image, minSide int) *image.RGBA {
 	w, h := b.Dx(), b.Dy()
 	if short := min(w, h); short > minSide {
 		w, h = w*minSide/short, h*minSide/short
+		// CatmullRom's scratch buffer is 32 bytes per destination column per
+		// source row: ~100 MB for a 24 MP photo. Averaging JPEGs down first to
+		// a short side of minSide…2×minSide keeps it to a few MB.
+		if ycc, ok := img.(*image.YCbCr); ok && minSide > 0 {
+			if f := short / minSide; f >= 2 {
+				img = boxShrink(ycc, f)
+				b = img.Bounds()
+			}
+		}
 	}
 	dst := image.NewRGBA(image.Rect(0, 0, max(w, 1), max(h, 1)))
 	draw.CatmullRom.Scale(dst, dst.Bounds(), img, b, draw.Src, nil)
+	return dst
+}
+
+// boxShrink averages each f×f block of src into one pixel, dropping the last
+// partial row and column of blocks.
+func boxShrink(src *image.YCbCr, f int) *image.RGBA {
+	b := src.Bounds()
+	w, h := b.Dx()/f, b.Dy()/f
+	dst := image.NewRGBA(image.Rect(0, 0, w, h))
+	n := uint32(f * f)
+	sums := make([][3]uint32, w)
+	for oy := range h {
+		clear(sums)
+		for y := b.Min.Y + oy*f; y < b.Min.Y+(oy+1)*f; y++ {
+			for ox := range w {
+				s := &sums[ox]
+				for x := b.Min.X + ox*f; x < b.Min.X+(ox+1)*f; x++ {
+					ci := src.COffset(x, y)
+					r, g, bl := color.YCbCrToRGB(src.Y[src.YOffset(x, y)], src.Cb[ci], src.Cr[ci])
+					s[0] += uint32(r)
+					s[1] += uint32(g)
+					s[2] += uint32(bl)
+				}
+			}
+		}
+		row := dst.Pix[oy*dst.Stride:]
+		for ox, s := range sums {
+			p := row[ox*4 : ox*4+4 : ox*4+4]
+			p[0], p[1], p[2], p[3] = uint8(s[0]/n), uint8(s[1]/n), uint8(s[2]/n), 0xff
+		}
+	}
 	return dst
 }
 
