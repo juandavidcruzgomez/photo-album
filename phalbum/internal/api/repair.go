@@ -21,9 +21,10 @@ const (
 	// originalTimeout bounds waiting for storage to start answering for an
 	// original before falling back to the source file.
 	originalTimeout = 5 * time.Second
-	// maxRebuilds is how many thumbnails are decoded from source at once.
-	// Each decode of a large photo takes tens of MB on a small machine.
-	maxRebuilds = 2
+	// defaultMaxRebuilds is how many thumbnails are decoded from source at
+	// once unless Server.MaxRebuilds says otherwise. Each decode of a large
+	// photo takes tens of MB on a small machine.
+	defaultMaxRebuilds = 2
 	// repairTimeout bounds a background repair.
 	repairTimeout = 2 * time.Minute
 )
@@ -35,7 +36,10 @@ type repairs struct {
 	running map[string]bool
 }
 
-func newRepairs() *repairs {
+func newRepairs(maxRebuilds int) *repairs {
+	if maxRebuilds <= 0 {
+		maxRebuilds = defaultMaxRebuilds
+	}
 	return &repairs{
 		rebuild: make(chan struct{}, maxRebuilds),
 		bg:      make(chan struct{}, 1),

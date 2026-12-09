@@ -113,11 +113,18 @@ func (s *S3) ensureBucket(ctx context.Context) error {
 
 // Put uploads body under key, overwriting any existing object.
 func (s *S3) Put(ctx context.Context, key, contentType string, body []byte) error {
+	return s.PutStream(ctx, key, contentType, bytes.NewReader(body), int64(len(body)))
+}
+
+// PutStream uploads size bytes read from body under key, overwriting any
+// existing object, without holding the whole object in memory. body must be
+// seekable so the request can be retried.
+func (s *S3) PutStream(ctx context.Context, key, contentType string, body io.ReadSeeker, size int64) error {
 	_, err := s.client.PutObject(ctx, &s3.PutObjectInput{
 		Bucket:        &s.bucket,
 		Key:           &key,
-		Body:          bytes.NewReader(body),
-		ContentLength: aws.Int64(int64(len(body))),
+		Body:          body,
+		ContentLength: aws.Int64(size),
 		ContentType:   &contentType,
 	})
 	if err != nil {

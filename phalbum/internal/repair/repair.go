@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 
 	"github.com/juandavidcruzgomez/photo-album/phalbum/internal/imaging"
@@ -26,6 +27,12 @@ var (
 // Putter writes objects; *storage.S3 satisfies it.
 type Putter interface {
 	Put(ctx context.Context, key, contentType string, body []byte) error
+}
+
+// StreamPutter writes objects from a seekable reader without holding them in
+// memory; *storage.S3 satisfies it.
+type StreamPutter interface {
+	PutStream(ctx context.Context, key, contentType string, body io.ReadSeeker, size int64) error
 }
 
 // ReadSource returns the contents of the first source path whose content
@@ -77,14 +84,61 @@ func RebuildThumbnail(ctx context.Context, p Putter, f *library.Files) ([]byte, 
 	return thumb, nil
 }
 
-// RebuildOriginal copies a photo's source file back into storage.
-func RebuildOriginal(ctx context.Context, p Putter, f *library.Files) error {
+// RebuildOriginal copies a photo's source file back into storage. The file
+// is hashed and uploaded as a stream, so memory use doesn't grow with its size.
+func RebuildOriginal(ctx context.Context, p StreamPutter, f *library.Files) error {
 	if f.OriginalKey == "" {
 		return nil
 	}
-	src, err := ReadSource(f)
+	src, size, err := openSource(f)
 	if err != nil {
 		return err
 	}
-	return p.Put(ctx, f.OriginalKey, f.MimeType, src)
+	defer src.Close()
+	return p.PutStream(ctx, f.OriginalKey, f.MimeType, src, size)
+}
+
+// openSource opens the first source path whose content still matches the
+// photo's hash, positioned at its start.
+func openSource(f *library.Files) (*os.File, int64, error) {
+	readable := false
+	for _, path := range f.Paths {
+		file, size, err := matchingFile(path, f.ContentHash)
+		if err == nil {
+			return file, size, nil
+		}
+		if errors.Is(err, ErrChanged) {
+			readable = true
+		}
+	}
+	if readable {
+		return nil, 0, ErrChanged
+	}
+	return nil, 0, ErrNoSource
+}
+
+var errUnreadable = errors.New("unreadable")
+
+// matchingFile opens path and checks its hash (when hash is set). It
+// returns ErrChanged when the content differs.
+func matchingFile(path, hash string) (*os.File, int64, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, 0, errUnreadable
+	}
+	h := sha256.New()
+	size, err := io.Copy(h, file)
+	if err != nil {
+		file.Close()
+		return nil, 0, errUnreadable
+	}
+	if hash != "" && hex.EncodeToString(h.Sum(nil)) != hash {
+		file.Close()
+		return nil, 0, ErrChanged
+	}
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		file.Close()
+		return nil, 0, errUnreadable
+	}
+	return file, size, nil
 }

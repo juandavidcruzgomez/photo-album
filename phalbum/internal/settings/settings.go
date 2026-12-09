@@ -61,6 +61,9 @@ type Settings struct {
 	// Search API.
 	APIAddr     string
 	CORSOrigins []string
+	// APIMaxRebuilds is how many thumbnails the API decodes from source at
+	// once when storage has lost them; 0 uses the API's default.
+	APIMaxRebuilds int
 }
 
 // Load reads the configuration. Values already in the environment win over
@@ -86,6 +89,10 @@ func Load() (*Settings, error) {
 	if err != nil {
 		return nil, fmt.Errorf("ONNX_THREADS: %w", err)
 	}
+	maxRebuilds, err := strconv.Atoi(getenv("API_MAX_REBUILDS", "0"))
+	if err != nil {
+		return nil, fmt.Errorf("API_MAX_REBUILDS: %w", err)
+	}
 	return &Settings{
 		DatabaseURL:       os.Getenv("DATABASE_URL"),
 		PostgresUser:      os.Getenv("POSTGRES_USER"),
@@ -108,6 +115,7 @@ func Load() (*Settings, error) {
 		AllowSourceDelete: allowSourceDelete,
 		APIAddr:           getenv("API_ADDR", ":8090"),
 		CORSOrigins:       splitList(getenv("CORS_ORIGINS", "*")),
+		APIMaxRebuilds:    maxRebuilds,
 	}, nil
 }
 

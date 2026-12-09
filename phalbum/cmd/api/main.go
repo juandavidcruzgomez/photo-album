@@ -111,6 +111,7 @@ func run() error {
 			Library: photos, Embedder: clip, Objects: objects, Static: web.Handler(),
 			Ping: pool.Ping, CORSOrigins: cfg.CORSOrigins, NoImageSearch: *noVision,
 			PhotosRoot: cfg.PhotosRoot, AllowSourceDelete: *allowSourceDelete,
+			MaxRebuilds: cfg.APIMaxRebuilds,
 		}).Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 	}

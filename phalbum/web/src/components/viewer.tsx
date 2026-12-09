@@ -2,29 +2,58 @@ import { useMemo, useState, type ReactNode } from "react"
 import Lightbox, { type Slide } from "yet-another-react-lightbox"
 import Zoom from "yet-another-react-lightbox/plugins/zoom"
 import "yet-another-react-lightbox/styles.css"
-import { Info, Sparkles, Trash2 } from "lucide-react"
+import { Info, RotateCw, Sparkles, Trash2 } from "lucide-react"
 
 import { usePhoto, type DeleteTarget } from "@/api/queries"
 import type { Photo } from "@/api/types"
 import { DeleteDialog } from "@/components/delete-dialog"
 import { PhotoInfo } from "@/components/photo-info"
+import { useOriginal, type OriginalState } from "@/hooks/use-original"
 
-const THUMB_MAX = 512 // the API's thumbnail size
-
-function toSlide(p: Photo): Slide {
-  const w = p.width || 1
-  const h = p.height || 1
-  const scale = Math.min(1, THUMB_MAX / Math.max(w, h))
+/**
+ * A slide shows the thumbnail (already cached from the grid) until the
+ * original has been downloaded by useOriginal, then the original. Only the
+ * photo on screen downloads its original, never the neighbours.
+ */
+function toSlide(p: Photo, original: string | undefined): Slide {
   return {
-    src: p.original_url,
+    src: original ?? p.thumbnail_url,
     alt: p.filename,
-    width: w,
-    height: h,
-    srcSet: [
-      { src: p.thumbnail_url, width: Math.round(w * scale), height: Math.round(h * scale) },
-      { src: p.original_url, width: w, height: h },
-    ],
+    // The full size, so zooming works once the original is in.
+    width: p.width || 1,
+    height: p.height || 1,
   }
+}
+
+/** A thin bar over the bottom of the viewer while the original downloads, or a retry note. */
+function OriginalStatus({ progress, failed, retry }: OriginalState) {
+  if (failed) {
+    return (
+      <div className="fixed inset-x-0 bottom-4 z-[41] flex justify-center">
+        <button
+          type="button"
+          onClick={retry}
+          className="flex items-center gap-2 rounded-full bg-black/70 px-3 py-1.5 text-sm text-white hover:bg-black/90"
+        >
+          <RotateCw className="size-4" /> Couldn't load full size · Retry
+        </button>
+      </div>
+    )
+  }
+  if (progress === undefined) return null
+  return (
+    <div
+      className="fixed inset-x-0 bottom-0 z-[41] h-1 bg-white/10"
+      role="progressbar"
+      aria-label="Loading full size"
+      aria-valuenow={progress === null ? undefined : Math.round(progress * 100)}
+    >
+      <div
+        className={progress === null ? "h-full w-1/3 animate-pulse bg-white/70" : "h-full bg-white/70 transition-[width]"}
+        style={progress === null ? undefined : { width: `${progress * 100}%` }}
+      />
+    </div>
+  )
 }
 
 export interface ViewerProps {
@@ -45,7 +74,9 @@ export default function Viewer({ id, photos, onClose, onNavigate, onNearEnd, onS
   // Opened from a link: show just that photo.
   const single = usePhoto(inGrid ? undefined : id)
   const list = useMemo(() => (inGrid ? photos : single.data ? [single.data] : []), [inGrid, photos, single.data])
-  const slides = useMemo(() => list.map(toSlide), [list])
+  const current = list.find((p) => p.id === id)
+  const { loaded, state: original } = useOriginal(current)
+  const slides = useMemo(() => list.map((p) => toSlide(p, loaded.get(p.id))), [list, loaded])
 
   if (list.length === 0) {
     return (
@@ -77,7 +108,7 @@ export default function Viewer({ id, photos, onClose, onNavigate, onNearEnd, onS
         index={Math.max(0, index)}
         slides={slides}
         plugins={[Zoom]}
-        carousel={{ finite: true, preload: 2 }}
+        carousel={{ finite: true, preload: 1 }}
         controller={{ closeOnPullDown: true, closeOnBackdropClick: true }}
         zoom={{ maxZoomPixelRatio: 2, scrollToZoom: true }}
         animation={{ fade: 200, swipe: 250 }}
@@ -99,6 +130,7 @@ export default function Viewer({ id, photos, onClose, onNavigate, onNearEnd, onS
         // Below Radix popups (z-50) so the info sheet and tag picker open on top.
         styles={{ root: { "--yarl__portal_zindex": 40 } }}
       />
+      <OriginalStatus {...original} />
       <DeleteDialog target={deleting} onClose={() => setDeleting(null)} onDeleted={afterDelete} />
       <PhotoInfo
         id={id}

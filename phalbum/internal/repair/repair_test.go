@@ -9,6 +9,7 @@ import (
 	"image"
 	"image/jpeg"
 	"image/png"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -20,6 +21,18 @@ type putter map[string][]byte
 
 func (p putter) Put(_ context.Context, key, _ string, body []byte) error {
 	p[key] = body
+	return nil
+}
+
+func (p putter) PutStream(_ context.Context, key, _ string, body io.ReadSeeker, size int64) error {
+	data, err := io.ReadAll(body)
+	if err != nil {
+		return err
+	}
+	if int64(len(data)) != size {
+		return errors.New("size mismatch")
+	}
+	p[key] = data
 	return nil
 }
 
@@ -55,8 +68,14 @@ func TestRebuild(t *testing.T) {
 	if _, err := ReadSource(f); !errors.Is(err, ErrChanged) {
 		t.Errorf("changed: %v", err)
 	}
+	if err := RebuildOriginal(context.Background(), p, f); !errors.Is(err, ErrChanged) {
+		t.Errorf("original from changed source: %v", err)
+	}
 	f.Paths = []string{filepath.Join(dir, "gone.png")}
 	if _, err := ReadSource(f); !errors.Is(err, ErrNoSource) {
 		t.Errorf("missing: %v", err)
+	}
+	if err := RebuildOriginal(context.Background(), p, f); !errors.Is(err, ErrNoSource) {
+		t.Errorf("original from missing source: %v", err)
 	}
 }

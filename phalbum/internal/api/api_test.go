@@ -197,6 +197,14 @@ func (o *fakeObjects) Put(_ context.Context, key, _ string, body []byte) error {
 	return nil
 }
 
+func (o *fakeObjects) PutStream(ctx context.Context, key, contentType string, body io.ReadSeeker, _ int64) error {
+	data, err := io.ReadAll(body)
+	if err != nil {
+		return err
+	}
+	return o.Put(ctx, key, contentType, data)
+}
+
 func (o *fakeObjects) DeleteMany(_ context.Context, keys []string) ([]string, error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"image"
+	"io"
 	"log"
 	"net/http"
 	"sync"
@@ -48,6 +49,7 @@ type Embedder interface {
 type Objects interface {
 	Get(ctx context.Context, key string) (*storage.Object, error)
 	Put(ctx context.Context, key, contentType string, body []byte) error
+	PutStream(ctx context.Context, key, contentType string, body io.ReadSeeker, size int64) error
 	DeleteMany(ctx context.Context, keys []string) (failed []string, err error)
 }
 
@@ -68,6 +70,9 @@ type Server struct {
 	PhotosRoot string
 	// AllowSourceDelete lets deletions move the source files to the trash.
 	AllowSourceDelete bool
+	// MaxRebuilds is how many thumbnails may be decoded from source at once;
+	// 0 uses the default. Each decode of a large photo takes 50-100 MB.
+	MaxRebuilds int
 
 	embedMu  sync.Mutex // CLIP calls are serialized
 	repairMu sync.Mutex // guards repairs.running
@@ -77,7 +82,7 @@ type Server struct {
 
 // Handler returns the API's HTTP handler with middleware applied.
 func (s *Server) Handler() http.Handler {
-	s.repairs = newRepairs()
+	s.repairs = newRepairs(s.MaxRebuilds)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", s.health)
 	mux.HandleFunc("GET /api/features", s.features)
