@@ -147,13 +147,16 @@ services:
       # Makes the Go GC return the memory of decoded photos (tens of MB each)
       # before the heap grows; ONNX Runtime's memory is outside this limit.
       GOMEMLIMIT: ${API_GOMEMLIMIT:-160MiB}
+      # Thumbnails decoded from source at once when storage has lost them.
+      API_MAX_REBUILDS: ${API_MAX_REBUILDS:-1}
     # Read-write only when deleting may move source files to the trash.
     volumes:
       - ${PHOTOS_ROOT:?}:${PHOTOS_ROOT:?}:${PHOTOS_MOUNT_MODE:-ro}
       - models:/opt/phalbum/models:ro
     restart: unless-stopped
-    # The text model, plus up to two photos decoded at once when thumbnails
-    # are rebuilt (50-100 MB each).
+    # The text model, plus one photo decoded at a time when thumbnails are
+    # rebuilt (50-100 MB each; see API_MAX_REBUILDS). Originals are streamed,
+    # also when they are copied back into storage.
     mem_limit: 400m
     memswap_limit: 400m
     oom_score_adj: 300
