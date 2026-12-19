@@ -11,15 +11,15 @@ import { toast } from "sonner"
 
 import { filterParams, type Filters } from "@/lib/search-params"
 import { api, ApiError, unwrap } from "./client"
-import type { PhotoDetail, PhotoList, TagRef } from "./types"
+import type { Album, PhotoDetail, PhotoList, TagRef } from "./types"
 
 const PAGE_SIZE = 100
 
 const fileKey = (f: File) => `${f.name}:${f.size}:${f.lastModified}`
 
 export function photosKey(f: Filters, image: File | null) {
-  const { q, similar, tags, from, to, minPx, maxPx, minKb, maxKb, sort } = f
-  return ["photos", { q, similar, tags, from, to, minPx, maxPx, minKb, maxKb, sort }, image && fileKey(image)] as const
+  const { q, similar, tags, album, from, to, minPx, maxPx, minKb, maxKb, sort } = f
+  return ["photos", { q, similar, tags, album, from, to, minPx, maxPx, minKb, maxKb, sort }, image && fileKey(image)] as const
 }
 
 async function fetchPhotos(f: Filters, image: File | null, offset: number, signal: AbortSignal): Promise<PhotoList> {
@@ -71,10 +71,10 @@ export function useTags() {
   })
 }
 
-/** Photo counts per year; only the tag and size filters apply, so every year stays reachable. */
+/** Photo counts per year; only the tag, album and size filters apply, so every year stays reachable. */
 export function useYears(f: Filters) {
-  const { tags, min_px, max_px, min_bytes, max_bytes } = filterParams(f)
-  const query = { tags, min_px, max_px, min_bytes, max_bytes }
+  const { tags, album, min_px, max_px, min_bytes, max_bytes } = filterParams(f)
+  const query = { tags, album, min_px, max_px, min_bytes, max_bytes }
   return useQuery({
     queryKey: ["years", query],
     queryFn: async ({ signal }) => (await unwrap(api.GET("/api/years", { params: { query }, signal }))).years,
@@ -98,8 +98,8 @@ export type DeleteTarget = { ids: string[] } | { filters: Filters }
 
 function deleteBody(target: DeleteTarget) {
   if ("ids" in target) return { photo_ids: target.ids }
-  const { tags, from, to, min_px, max_px, min_bytes, max_bytes } = filterParams(target.filters)
-  return { filter: { tags, from, to, min_px, max_px, min_bytes, max_bytes } }
+  const { tags, album, from, to, min_px, max_px, min_bytes, max_bytes } = filterParams(target.filters)
+  return { filter: { tags, album, from, to, min_px, max_px, min_bytes, max_bytes } }
 }
 
 /** How many photos a filter delete would remove. */
@@ -134,6 +134,7 @@ export function useDeletePhotos() {
       qc.invalidateQueries({ queryKey: ["photos"] })
       qc.invalidateQueries({ queryKey: ["years"] })
       qc.invalidateQueries({ queryKey: ["tags"] })
+      qc.invalidateQueries({ queryKey: ["albums"] })
       let msg = `Deleted ${plural(res.deleted, "photo")}`
       if (res.trashed) msg += `, moved ${plural(res.trashed, "file")} to the trash`
       if (failed.size) {
@@ -279,5 +280,99 @@ export function useDeleteTag() {
       qc.invalidateQueries({ queryKey: ["photo"] })
     },
     onError: (err) => toast.error(`Couldn't delete tag: ${err.message}`),
+  })
+}
+
+// --- Albums -----------------------------------------------------------------
+
+export function useAlbums() {
+  return useQuery({
+    queryKey: ["albums"],
+    queryFn: async ({ signal }) => (await unwrap(api.GET("/api/albums", { signal }))).albums,
+  })
+}
+
+export function useAlbum(id: string | undefined) {
+  return useQuery({
+    queryKey: ["albums", id],
+    queryFn: ({ signal }) => unwrap(api.GET("/api/albums/{id}", { params: { path: { id: id! } }, signal })),
+    enabled: !!id,
+  })
+}
+
+/** Puts a changed album in the caches, and marks the album list stale. */
+function storeAlbum(qc: QueryClient, album: Album) {
+  qc.setQueryData(["albums", album.id], album)
+  qc.invalidateQueries({ queryKey: ["albums"], exact: true })
+}
+
+export function useCreateAlbum() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (body: { name: string; description?: string }) => unwrap(api.POST("/api/albums", { body })),
+    onSuccess: (album) => storeAlbum(qc, album),
+    onError: (err) => toast.error(`Couldn't create the album: ${err.message}`),
+  })
+}
+
+export function useUpdateAlbum(id: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (body: { name?: string; description?: string; cover_photo_id?: string }) =>
+      unwrap(api.PATCH("/api/albums/{id}", { params: { path: { id } }, body })),
+    onSuccess: (album) => storeAlbum(qc, album),
+    onError: (err) => toast.error(`Couldn't update the album: ${err.message}`),
+  })
+}
+
+export function useDeleteAlbum() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (id: string) => unwrap(api.DELETE("/api/albums/{id}", { params: { path: { id } } })),
+    onSuccess: (_data, id) => {
+      qc.removeQueries({ queryKey: ["albums", id] })
+      qc.invalidateQueries({ queryKey: ["albums"] })
+      qc.invalidateQueries({ queryKey: ["photo"] })
+    },
+    onError: (err) => toast.error(`Couldn't delete the album: ${err.message}`),
+  })
+}
+
+/** Which photos to add to an album: these ids, or every photo matching the filters. */
+export type AlbumTarget = { ids: string[] } | { filters: Filters }
+
+export function useAddToAlbum() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ albumId, target }: { albumId: string; target: AlbumTarget }) => {
+      const body = "ids" in target ? { photo_ids: target.ids } : deleteBody(target)
+      return unwrap(api.POST("/api/albums/{id}/photos", { params: { path: { id: albumId } }, body }))
+    },
+    onSuccess: (res, { target }) => {
+      storeAlbum(qc, res.album)
+      qc.invalidateQueries({ queryKey: ["photos"], refetchType: "none" })
+      if ("ids" in target) target.ids.forEach((id) => qc.invalidateQueries({ queryKey: ["photo", id] }))
+      const skipped = "ids" in target ? target.ids.length - res.added : 0
+      toast.success(
+        `Added ${plural(res.added, "photo")} to ${res.album.name}` + (skipped ? ` (${skipped} already in it)` : ""),
+      )
+    },
+    onError: (err) => toast.error(`Couldn't add to the album: ${err.message}`),
+  })
+}
+
+export function useRemoveFromAlbum(albumId: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (ids: string[]) =>
+      unwrap(api.POST("/api/albums/{id}/photos/remove", { params: { path: { id: albumId } }, body: { photo_ids: ids } })),
+    onSuccess: (res, ids) => {
+      storeAlbum(qc, res.album)
+      qc.invalidateQueries({ queryKey: ["photos"] })
+      qc.invalidateQueries({ queryKey: ["years"] })
+      ids.forEach((id) => qc.invalidateQueries({ queryKey: ["photo", id] }))
+      toast.success(`Removed ${plural(res.removed, "photo")} from ${res.album.name}`)
+    },
+    onError: (err) => toast.error(`Couldn't remove from the album: ${err.message}`),
   })
 }

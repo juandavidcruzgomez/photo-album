@@ -142,8 +142,8 @@ func (s *Store) CountMatching(ctx context.Context, q Query) (int, error) {
 	return n, err
 }
 
-// Filtered reports whether q has any tag, date or size filter.
+// Filtered reports whether q has any tag, album, date or size filter.
 func (q Query) Filtered() bool {
-	return len(normalizeTags(q.Tags)) > 0 || q.From != nil || q.Before != nil ||
+	return len(normalizeTags(q.Tags)) > 0 || q.Album != "" || q.From != nil || q.Before != nil ||
 		q.MinPixels > 0 || q.MaxPixels > 0 || q.MinBytes > 0 || q.MaxBytes > 0
 }

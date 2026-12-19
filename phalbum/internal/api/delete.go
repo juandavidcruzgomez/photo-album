@@ -23,10 +23,12 @@ type errForbidden string
 
 func (e errForbidden) Error() string { return string(e) }
 
-// deleteFilter is the filter of a delete request, with the same meaning as
-// listPhotos' query parameters.
+// deleteFilter is the filter of a request acting on many photos (deleting
+// them, adding them to an album), with the same meaning as listPhotos'
+// query parameters.
 type deleteFilter struct {
 	Tags     string `json:"tags"`
+	Album    string `json:"album"`
 	From     string `json:"from"`
 	To       string `json:"to"`
 	MinPx    int64  `json:"min_px"`
@@ -41,7 +43,7 @@ type deleteFilter struct {
 
 func (f *deleteFilter) query() (library.Query, error) {
 	if f.Q != "" || f.SimilarTo != "" {
-		return library.Query{}, errBadRequest("filter: q and similar_to can't select photos to delete")
+		return library.Query{}, errBadRequest("filter: q and similar_to rank photos, they can't select them")
 	}
 	form := url.Values{}
 	set := func(k, v string) {
@@ -55,6 +57,7 @@ func (f *deleteFilter) query() (library.Query, error) {
 		}
 	}
 	set("tags", f.Tags)
+	set("album", f.Album)
 	set("from", f.From)
 	set("to", f.To)
 	num("min_px", f.MinPx)
@@ -66,7 +69,7 @@ func (f *deleteFilter) query() (library.Query, error) {
 		return q, errBadRequest("filter: " + err.Error())
 	}
 	if !q.Filtered() {
-		return q, errBadRequest("filter: give at least one tag, date or size filter")
+		return q, errBadRequest("filter: give at least one tag, album, date or size filter")
 	}
 	return q, nil
 }

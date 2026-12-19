@@ -35,6 +35,14 @@ type Library interface {
 	DeletePhotos(ctx context.Context, ids, removedPaths, forget []string) ([]library.Deleted, error)
 	MatchingIDs(ctx context.Context, q library.Query, afterID string, limit int) ([]string, error)
 	CountMatching(ctx context.Context, q library.Query) (int, error)
+	ListAlbums(ctx context.Context) ([]library.Album, error)
+	GetAlbum(ctx context.Context, id string) (library.Album, error)
+	CreateAlbum(ctx context.Context, name, description string) (library.Album, error)
+	UpdateAlbum(ctx context.Context, id string, c library.AlbumChanges) (library.Album, error)
+	DeleteAlbum(ctx context.Context, id string) error
+	AddToAlbum(ctx context.Context, albumID string, photoIDs []string, filter *library.Query) (int, error)
+	RemoveFromAlbum(ctx context.Context, albumID string, photoIDs []string) (int, error)
+	AlbumManifest(ctx context.Context, id string) (*library.Manifest, error)
 }
 
 // Embedder computes CLIP embeddings; *embedding.CLIP satisfies it.
@@ -100,6 +108,14 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/tags", s.createTag)
 	mux.HandleFunc("PATCH /api/tags/{id}", s.renameTag)
 	mux.HandleFunc("DELETE /api/tags/{id}", s.deleteTag)
+	mux.HandleFunc("GET /api/albums", s.listAlbums)
+	mux.HandleFunc("POST /api/albums", s.createAlbum)
+	mux.HandleFunc("GET /api/albums/{id}", s.getAlbum)
+	mux.HandleFunc("PATCH /api/albums/{id}", s.updateAlbum)
+	mux.HandleFunc("DELETE /api/albums/{id}", s.deleteAlbum)
+	mux.HandleFunc("POST /api/albums/{id}/photos", s.addToAlbum)
+	mux.HandleFunc("POST /api/albums/{id}/photos/remove", s.removeFromAlbum)
+	mux.HandleFunc("GET /api/albums/{id}/manifest", s.albumManifest)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
 	})
@@ -146,7 +162,8 @@ func (s *Server) writeError(w http.ResponseWriter, r *http.Request, err error) {
 	status := http.StatusInternalServerError
 	msg := "internal error"
 	switch {
-	case errors.As(err, &bad), errors.Is(err, library.ErrEmptyTag):
+	case errors.As(err, &bad), errors.Is(err, library.ErrEmptyTag),
+		errors.Is(err, library.ErrEmptyAlbumName), errors.Is(err, library.ErrCoverNotInAlbum):
 		status, msg = http.StatusBadRequest, err.Error()
 	case errors.As(err, &forbidden):
 		status, msg = http.StatusForbidden, err.Error()

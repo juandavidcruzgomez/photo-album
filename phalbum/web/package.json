@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build && touch dist/.gitkeep",
+    "build": "tsc -b && vite build && vite build -c vite.sw.config.ts && touch dist/.gitkeep",
     "preview": "vite preview",
     "typecheck": "tsc -b",
     "gen:api": "openapi-typescript ../api/openapi.yaml -o src/api/schema.d.ts"
@@ -14,6 +14,7 @@
     "@tanstack/react-query": "5.105.1",
     "@tanstack/react-virtual": "3.14.25",
     "class-variance-authority": "0.7.1",
+    "client-zip": "2.5.1",
     "clsx": "2.1.1",
     "cmdk": "1.1.1",
     "lucide-react": "1.66.0",

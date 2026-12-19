@@ -1,7 +1,7 @@
 import { lazy, Suspense } from "react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { Link, Route, Switch, useLocation } from "wouter"
-import { Images, Tags } from "lucide-react"
+import { BookImage, Images, Tags } from "lucide-react"
 
 import { FilterButton } from "@/components/filter-button"
 import { SearchBar } from "@/components/search-bar"
@@ -11,6 +11,7 @@ import { ImageSearchProvider } from "@/lib/image-search"
 import Library from "@/routes/library"
 
 const TagsPage = lazy(() => import("@/routes/tags"))
+const AlbumsPage = lazy(() => import("@/routes/albums"))
 const AdminPage = lazy(() => import("@/routes/admin"))
 
 const queryClient = new QueryClient({
@@ -31,6 +32,11 @@ function Header() {
       <SearchBar />
       {inLibrary && <FilterButton />}
       <Button variant="ghost" size="icon" className="shrink-0 rounded-full" asChild>
+        <Link href="/albums" aria-label="Albums">
+          <BookImage className="size-5" />
+        </Link>
+      </Button>
+      <Button variant="ghost" size="icon" className="shrink-0 rounded-full" asChild>
         <Link href="/tags" aria-label="Tags">
           <Tags className="size-5" />
         </Link>
@@ -48,6 +54,7 @@ export function App() {
           <Suspense fallback={null}>
             <Switch>
               <Route path="/tags" component={TagsPage} />
+              <Route path="/albums" component={AlbumsPage} />
               <Route path="/admin" nest component={AdminPage} />
               <Route>
                 <Library />

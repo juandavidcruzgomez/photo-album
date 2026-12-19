@@ -100,6 +100,101 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/albums": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** All albums, most recently changed first */
+        get: operations["listAlbums"];
+        put?: never;
+        /** Create an empty album */
+        post: operations["createAlbum"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/albums/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One album */
+        get: operations["getAlbum"];
+        put?: never;
+        post?: never;
+        /** Delete an album (its photos are kept) */
+        delete: operations["deleteAlbum"];
+        options?: never;
+        head?: never;
+        /** Change an album's name, description or cover */
+        patch: operations["updateAlbum"];
+        trace?: never;
+    };
+    "/api/albums/{id}/photos": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add photos chosen by id or by filter
+         * @description Unknown ids and photos already in the album are skipped.
+         */
+        post: operations["addToAlbum"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/albums/{id}/photos/remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Take photos out of an album (the photos are kept) */
+        post: operations["removeFromAlbum"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/albums/{id}/manifest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The album and all its photos, for downloading it
+         * @description Everything the web app needs to build the album's zip itself: the server only serves the
+         *     originals. Photos are in album order (oldest first), with their tag names.
+         */
+        get: operations["getAlbumManifest"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/features": {
         parameters: {
             query?: never;
@@ -126,7 +221,7 @@ export interface paths {
         };
         /**
          * Photo counts per capture year, newest first
-         * @description Photos without a date are not counted. Accepts the same tag, date and size filters as listPhotos.
+         * @description Photos without a date are not counted. Accepts the same tag, album, date and size filters as listPhotos.
          */
         get: operations["listYears"];
         put?: never;
@@ -312,6 +407,11 @@ export interface components {
         DeleteFilter: {
             /** @description Comma-separated; all must match */
             tags?: string;
+            /**
+             * Format: uuid
+             * @description Only photos in this album
+             */
+            album?: string;
             from?: string;
             to?: string;
             min_px?: number;
@@ -363,6 +463,61 @@ export interface components {
             has_original: boolean;
             /** Format: date-time */
             indexed_at: string;
+            /** @description The albums the photo is in */
+            albums: components["schemas"]["AlbumRef"][];
+        };
+        AlbumRef: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+        };
+        Album: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            description: string;
+            /**
+             * Format: uuid
+             * @description The chosen cover, else the newest photo; null when empty
+             */
+            cover_photo_id: string | null;
+            /** @description The cover's thumbnail */
+            cover_url: string | null;
+            photos: number;
+            /**
+             * Format: int64
+             * @description Total size of the originals
+             */
+            bytes: number;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        ManifestPhoto: {
+            /** Format: uuid */
+            id: string;
+            filename: string;
+            extension: string;
+            mime_type: string;
+            /** Format: int64 */
+            size: number;
+            width: number;
+            height: number;
+            /** Format: date-time */
+            taken_at: string | null;
+            /** Format: date-time */
+            captured_at: string | null;
+            camera_make?: string;
+            camera_model?: string;
+            latitude?: number;
+            longitude?: number;
+            tags: string[];
+            original_url: string;
+        };
+        AlbumManifest: {
+            album: components["schemas"]["Album"];
+            photos: components["schemas"]["ManifestPhoto"][];
         };
     };
     responses: {
@@ -387,6 +542,9 @@ export interface components {
     };
     parameters: {
         PhotoID: string;
+        AlbumID: string;
+        /** @description Only photos in this album */
+        Album: string;
         TagID: number;
         TagIDNamed: number;
         /** @description Comma-separated tag names (or repeat the parameter); photos must have all of them. Case-insensitive. */
@@ -460,6 +618,8 @@ export interface operations {
                 similar_to?: string;
                 /** @description Comma-separated tag names (or repeat the parameter); photos must have all of them. Case-insensitive. */
                 tags?: components["parameters"]["Tags"];
+                /** @description Only photos in this album */
+                album?: components["parameters"]["Album"];
                 /** @description Inclusive start date (YYYY-MM-DD or RFC 3339) */
                 from?: components["parameters"]["From"];
                 /** @description Inclusive end date; a bare date includes the whole day */
@@ -514,6 +674,8 @@ export interface operations {
                     q?: string;
                     /** @description Comma-separated; all must match */
                     tags?: string;
+                    /** Format: uuid */
+                    album?: string;
                     /** Format: date */
                     from?: string;
                     /** Format: date */
@@ -633,6 +795,224 @@ export interface operations {
             };
         };
     };
+    listAlbums: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Albums */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        albums: components["schemas"]["Album"][];
+                    };
+                };
+            };
+        };
+    };
+    createAlbum: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    name: string;
+                    description?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The album */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Album"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+        };
+    };
+    getAlbum: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["AlbumID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The album */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Album"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    deleteAlbum: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["AlbumID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    updateAlbum: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["AlbumID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    name?: string;
+                    description?: string;
+                    /** @description A photo in the album, or "" for the default (the newest photo) */
+                    cover_photo_id?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The album */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Album"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    addToAlbum: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["AlbumID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description Either this or filter */
+                    photo_ids?: string[];
+                    filter?: components["schemas"]["DeleteFilter"];
+                };
+            };
+        };
+        responses: {
+            /** @description How many were added, and the album */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        added: number;
+                        album: components["schemas"]["Album"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    removeFromAlbum: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["AlbumID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    photo_ids: string[];
+                };
+            };
+        };
+        responses: {
+            /** @description How many were removed, and the album */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        removed: number;
+                        album: components["schemas"]["Album"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getAlbumManifest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["AlbumID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The manifest */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlbumManifest"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
     getFeatures: {
         parameters: {
             query?: never;
@@ -658,6 +1038,8 @@ export interface operations {
             query?: {
                 /** @description Comma-separated tag names (or repeat the parameter); photos must have all of them. Case-insensitive. */
                 tags?: components["parameters"]["Tags"];
+                /** @description Only photos in this album */
+                album?: components["parameters"]["Album"];
                 /** @description Inclusive start date (YYYY-MM-DD or RFC 3339) */
                 from?: components["parameters"]["From"];
                 /** @description Inclusive end date; a bare date includes the whole day */

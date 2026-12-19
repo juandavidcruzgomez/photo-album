@@ -1,8 +1,9 @@
 import { useState } from "react"
-import { Tag as TagIcon, TagsIcon, Trash2, X } from "lucide-react"
+import { BookImage, ImageMinus, Tag as TagIcon, TagsIcon, Trash2, X } from "lucide-react"
 
-import { useBulkTag, type DeleteTarget } from "@/api/queries"
+import { useAddToAlbum, useBulkTag, useRemoveFromAlbum, type DeleteTarget } from "@/api/queries"
 import type { Photo, TagRef } from "@/api/types"
+import { AlbumPicker } from "@/components/album-picker"
 import { DeleteDialog } from "@/components/delete-dialog"
 import { TagPicker } from "@/components/tag-picker"
 import { Button } from "@/components/ui/button"
@@ -19,11 +20,15 @@ interface SelectionBarProps {
   onClear: () => void
   onSelectAll: () => void
   allSelected: boolean
+  /** The album being shown, if any: offers taking the photos out of it. */
+  albumId?: string
 }
 
-/** Actions on the selected photos: add or remove a tag on all of them, or delete them. */
-export default function SelectionBar({ selected, onClear, onSelectAll, allSelected }: SelectionBarProps) {
+/** Actions on the selected photos: tag them, put them in or take them out of an album, or delete them. */
+export default function SelectionBar({ selected, onClear, onSelectAll, allSelected, albumId }: SelectionBarProps) {
   const bulk = useBulkTag()
+  const addToAlbum = useAddToAlbum()
+  const removeFromAlbum = useRemoveFromAlbum(albumId ?? "")
   const ids = selected.map((p) => p.id)
   const [deleting, setDeleting] = useState<DeleteTarget | null>(null)
 
@@ -70,6 +75,28 @@ export default function SelectionBar({ selected, onClear, onSelectAll, allSelect
             ))}
           </DropdownMenuContent>
         </DropdownMenu>
+        <AlbumPicker
+          align="end"
+          side="top"
+          exclude={albumId}
+          onPick={(a) => addToAlbum.mutate({ albumId: a.id, target: { ids } })}
+        >
+          <Button variant="ghost" size="sm" disabled={addToAlbum.isPending} aria-label="Add to album">
+            <BookImage /> <span className="hidden sm:inline">Album</span>
+          </Button>
+        </AlbumPicker>
+        {albumId && (
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={removeFromAlbum.isPending}
+            onClick={() => removeFromAlbum.mutate(ids, { onSuccess: onClear })}
+            aria-label="Remove from album"
+            title="Remove from this album (the photos stay in the library)"
+          >
+            <ImageMinus /> <span className="hidden sm:inline">Remove</span>
+          </Button>
+        )}
         <Button
           variant="ghost"
           size="sm"

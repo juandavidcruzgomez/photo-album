@@ -8,6 +8,7 @@ export interface Filters {
   q: string
   similar: string // photo id for "more like this"
   tags: string[]
+  album: string // album id: only its photos
   from: string // YYYY-MM-DD
   to: string
   // Size bounds, as typed (digits) or "": the longest side in pixels and
@@ -41,6 +42,7 @@ export function parseFilters(search: string): Filters {
       .split(",")
       .map((t) => t.trim())
       .filter(Boolean),
+    album: p.get("album") ?? "",
     from: p.get("from") ?? "",
     to: p.get("to") ?? "",
     minPx: count(p.get("min_px")),
@@ -56,6 +58,7 @@ export function filtersToSearch(f: Filters): string {
   const p = new URLSearchParams()
   if (f.q) p.set("q", f.q)
   if (f.similar) p.set("similar_to", f.similar)
+  if (f.album) p.set("album", f.album)
   if (f.tags.length) p.set("tags", f.tags.join(","))
   if (f.from) p.set("from", f.from)
   if (f.to) p.set("to", f.to)
@@ -72,16 +75,17 @@ export function sizeFilterCount(f: Filters): number {
   return SIZE_KEYS.filter(([key]) => f[key]).length
 }
 
-/** Whether any tag, date or size filter is set (what a filter delete needs). */
+/** Whether any tag, album, date or size filter is set (what a filter delete needs). */
 export function hasFilters(f: Filters): boolean {
-  return f.tags.length > 0 || !!f.from || !!f.to || sizeFilterCount(f) > 0
+  return f.tags.length > 0 || !!f.album || !!f.from || !!f.to || sizeFilterCount(f) > 0
 }
 
-/** The tag, date and size filters as API parameters (sizes in bytes). */
+/** The tag, album, date and size filters as API parameters (sizes in bytes). */
 export function filterParams(f: Filters) {
   const n = (v: string, scale = 1) => (v ? Number(v) * scale : undefined)
   return {
     tags: f.tags.length ? f.tags.join(",") : undefined,
+    album: f.album || undefined,
     from: f.from || undefined,
     to: f.to || undefined,
     min_px: n(f.minPx),

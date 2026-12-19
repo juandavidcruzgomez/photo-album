@@ -110,12 +110,18 @@ services:
     ports:
       - 8333:8333
 
+  # In front of the api. NGINX_CONF_FILE picks plain HTTP (nginx.conf) or
+  # HTTPS (nginx-tls.conf, with the certificate in NGINX_CERTS_DIR).
   nginx:
     image: nginx:stable-alpine3.24
     volumes:
       - ${NGINX_CONF_FILE:-nginx}:/etc/nginx/nginx.conf:ro
+      - ${NGINX_CERTS_DIR:-./certs}:/etc/nginx/certs:ro
     ports:
-      - 80:80  
+      - 80:80
+      - 443:443
+    depends_on: [api]
+    restart: unless-stopped
 
   # Downloads the models into the volume if they're missing, then exits.
   models:

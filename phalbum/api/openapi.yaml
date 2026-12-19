@@ -34,6 +34,7 @@ paths:
         - { name: q, in: query, schema: { type: string }, description: 'Free-text description, e.g. "a dog on the beach"' }
         - { name: similar_to, in: query, schema: { type: string, format: uuid }, description: Photo id for "more like this" }
         - $ref: "#/components/parameters/Tags"
+        - $ref: "#/components/parameters/Album"
         - $ref: "#/components/parameters/From"
         - $ref: "#/components/parameters/To"
         - $ref: "#/components/parameters/MinPx"
@@ -62,6 +63,7 @@ paths:
                 image: { type: string, format: binary, description: "JPEG, PNG, GIF, WebP, BMP or TIFF, up to 20 MB" }
                 q: { type: string, description: "Optional text, combined with the image" }
                 tags: { type: string, description: Comma-separated; all must match }
+                album: { type: string, format: uuid }
                 from: { type: string, format: date }
                 to: { type: string, format: date }
                 min_px: { type: integer }
@@ -129,6 +131,132 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "403": { description: Deleting source files is disabled, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
 
+  /api/albums:
+    get:
+      operationId: listAlbums
+      summary: All albums, most recently changed first
+      responses:
+        "200":
+          description: Albums
+          content:
+            application/json:
+              schema: { type: object, required: [albums], properties: { albums: { type: array, items: { $ref: "#/components/schemas/Album" } } } }
+    post:
+      operationId: createAlbum
+      summary: Create an empty album
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string }
+                description: { type: string }
+      responses:
+        "201": { description: The album, content: { application/json: { schema: { $ref: "#/components/schemas/Album" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+
+  /api/albums/{id}:
+    get:
+      operationId: getAlbum
+      summary: One album
+      parameters: [{ $ref: "#/components/parameters/AlbumID" }]
+      responses:
+        "200": { description: The album, content: { application/json: { schema: { $ref: "#/components/schemas/Album" } } } }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      operationId: updateAlbum
+      summary: Change an album's name, description or cover
+      parameters: [{ $ref: "#/components/parameters/AlbumID" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string }
+                description: { type: string }
+                cover_photo_id: { type: string, description: 'A photo in the album, or "" for the default (the newest photo)' }
+      responses:
+        "200": { description: The album, content: { application/json: { schema: { $ref: "#/components/schemas/Album" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      operationId: deleteAlbum
+      summary: Delete an album (its photos are kept)
+      parameters: [{ $ref: "#/components/parameters/AlbumID" }]
+      responses:
+        "204": { description: Deleted }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /api/albums/{id}/photos:
+    post:
+      operationId: addToAlbum
+      summary: Add photos chosen by id or by filter
+      description: Unknown ids and photos already in the album are skipped.
+      parameters: [{ $ref: "#/components/parameters/AlbumID" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                photo_ids: { type: array, items: { type: string, format: uuid }, description: "Either this or filter" }
+                filter: { $ref: "#/components/schemas/DeleteFilter" }
+      responses:
+        "200":
+          description: How many were added, and the album
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [added, album]
+                properties: { added: { type: integer }, album: { $ref: "#/components/schemas/Album" } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /api/albums/{id}/photos/remove:
+    post:
+      operationId: removeFromAlbum
+      summary: Take photos out of an album (the photos are kept)
+      parameters: [{ $ref: "#/components/parameters/AlbumID" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [photo_ids]
+              properties:
+                photo_ids: { type: array, items: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: How many were removed, and the album
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [removed, album]
+                properties: { removed: { type: integer }, album: { $ref: "#/components/schemas/Album" } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /api/albums/{id}/manifest:
+    get:
+      operationId: getAlbumManifest
+      summary: The album and all its photos, for downloading it
+      description: |
+        Everything the web app needs to build the album's zip itself: the server only serves the
+        originals. Photos are in album order (oldest first), with their tag names.
+      parameters: [{ $ref: "#/components/parameters/AlbumID" }]
+      responses:
+        "200": { description: The manifest, content: { application/json: { schema: { $ref: "#/components/schemas/AlbumManifest" } } } }
+        "404": { $ref: "#/components/responses/NotFound" }
+
   /api/features:
     get:
       operationId: getFeatures
@@ -140,9 +268,10 @@ paths:
     get:
       operationId: listYears
       summary: Photo counts per capture year, newest first
-      description: Photos without a date are not counted. Accepts the same tag, date and size filters as listPhotos.
+      description: Photos without a date are not counted. Accepts the same tag, album, date and size filters as listPhotos.
       parameters:
         - $ref: "#/components/parameters/Tags"
+        - $ref: "#/components/parameters/Album"
         - $ref: "#/components/parameters/From"
         - $ref: "#/components/parameters/To"
         - $ref: "#/components/parameters/MinPx"
@@ -244,6 +373,8 @@ paths:
 components:
   parameters:
     PhotoID: { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    AlbumID: { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    Album: { name: album, in: query, description: Only photos in this album, schema: { type: string, format: uuid } }
     TagID: { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
     TagIDNamed: { name: tagID, in: path, required: true, schema: { type: integer, format: int64 } }
     Tags:
@@ -318,6 +449,7 @@ components:
       description: The same filters as listPhotos; at least one is required. Text and similarity searches can't be used.
       properties:
         tags: { type: string, description: Comma-separated; all must match }
+        album: { type: string, format: uuid, description: Only photos in this album }
         from: { type: string }
         to: { type: string }
         min_px: { type: integer }
@@ -356,7 +488,7 @@ components:
       allOf:
         - $ref: "#/components/schemas/Photo"
         - type: object
-          required: [mime_type, extension, size, paths, has_original, indexed_at]
+          required: [mime_type, extension, size, paths, has_original, indexed_at, albums]
           properties:
             mime_type: { type: string }
             extension: { type: string }
@@ -368,3 +500,48 @@ components:
             paths: { type: array, items: { type: string }, description: Where the crawler found this content }
             has_original: { type: boolean, description: Whether the original is in object storage }
             indexed_at: { type: string, format: date-time }
+            albums: { type: array, items: { $ref: "#/components/schemas/AlbumRef" }, description: The albums the photo is in }
+    AlbumRef:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+    Album:
+      type: object
+      required: [id, name, description, cover_photo_id, cover_url, photos, bytes, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        description: { type: string }
+        cover_photo_id: { type: string, format: uuid, nullable: true, description: "The chosen cover, else the newest photo; null when empty" }
+        cover_url: { type: string, nullable: true, description: The cover's thumbnail }
+        photos: { type: integer }
+        bytes: { type: integer, format: int64, description: Total size of the originals }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    ManifestPhoto:
+      type: object
+      required: [id, filename, extension, mime_type, size, width, height, taken_at, captured_at, tags, original_url]
+      properties:
+        id: { type: string, format: uuid }
+        filename: { type: string }
+        extension: { type: string }
+        mime_type: { type: string }
+        size: { type: integer, format: int64 }
+        width: { type: integer }
+        height: { type: integer }
+        taken_at: { type: string, format: date-time, nullable: true }
+        captured_at: { type: string, format: date-time, nullable: true }
+        camera_make: { type: string }
+        camera_model: { type: string }
+        latitude: { type: number }
+        longitude: { type: number }
+        tags: { type: array, items: { type: string } }
+        original_url: { type: string }
+    AlbumManifest:
+      type: object
+      required: [album, photos]
+      properties:
+        album: { $ref: "#/components/schemas/Album" }
+        photos: { type: array, items: { $ref: "#/components/schemas/ManifestPhoto" } }

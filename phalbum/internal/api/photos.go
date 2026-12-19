@@ -43,7 +43,7 @@ func withURLs(r library.Result) photo {
 }
 
 // listPhotos browses or searches with query parameters:
-// q, similar_to, tags, from, to, sort, limit, offset.
+// q, similar_to, tags, album, from, to, sort, limit, offset.
 func (s *Server) listPhotos(w http.ResponseWriter, r *http.Request) {
 	s.search(w, r, nil)
 }
@@ -142,8 +142,8 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request, imageEmb []float
 	writeJSON(w, http.StatusOK, resp)
 }
 
-// parseFilters reads tags, from, to, the size bounds, sort, limit and
-// offset.
+// parseFilters reads tags, album, from, to, the size bounds, sort, limit
+// and offset.
 func parseFilters(r *http.Request) (library.Query, error) {
 	if err := r.ParseForm(); err != nil {
 		return library.Query{Limit: defaultLimit}, errBadRequest("invalid query: " + err.Error())
@@ -164,6 +164,7 @@ func filtersFrom(form url.Values) (library.Query, error) {
 			}
 		}
 	}
+	q.Album = strings.TrimSpace(form.Get("album"))
 	if v := form.Get("from"); v != "" {
 		t, err := parseDate(v)
 		if err != nil {

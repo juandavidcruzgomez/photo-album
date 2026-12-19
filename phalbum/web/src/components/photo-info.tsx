@@ -1,7 +1,10 @@
 import type { ReactNode } from "react"
-import { ExternalLink, Sparkles } from "lucide-react"
+import { Link } from "wouter"
+import { BookImage, ExternalLink, Plus, Sparkles } from "lucide-react"
 
-import { usePhoto } from "@/api/queries"
+import { useAddToAlbum, usePhoto } from "@/api/queries"
+import { AlbumPicker } from "@/components/album-picker"
+import { Chip } from "@/components/chip"
 import { TagEditor } from "@/components/tag-editor"
 import { Button } from "@/components/ui/button"
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
@@ -22,6 +25,7 @@ interface PhotoInfoProps {
 export function PhotoInfo({ id, open, onOpenChange, onSimilar, onCloseAutoFocus }: PhotoInfoProps) {
   const desktop = useIsDesktop()
   const { data: p, isLoading, error } = usePhoto(id)
+  const addToAlbum = useAddToAlbum()
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
@@ -52,6 +56,29 @@ export function PhotoInfo({ id, open, onOpenChange, onSimilar, onCloseAutoFocus 
             <section className="flex flex-col gap-2">
               <h3 className="text-sm font-medium">Tags</h3>
               <TagEditor photoId={p.id} tags={p.tags} />
+            </section>
+
+            <section className="flex flex-col gap-2">
+              <h3 className="text-sm font-medium">Albums</h3>
+              <div className="flex flex-wrap gap-1.5">
+                {p.albums.map((a) => (
+                  <Chip key={a.id} className="hover:bg-secondary/80">
+                    <Link href={`/?album=${a.id}`} className="flex items-center gap-1.5">
+                      <BookImage className="size-3.5" /> {a.name}
+                    </Link>
+                  </Chip>
+                ))}
+                <AlbumPicker
+                  onPick={(a) => addToAlbum.mutate({ albumId: a.id, target: { ids: [p.id] } })}
+                >
+                  <button
+                    type="button"
+                    className="inline-flex h-7 items-center gap-1 rounded-full border border-dashed px-3 text-sm text-muted-foreground hover:text-foreground"
+                  >
+                    <Plus className="size-3.5" /> Add to album
+                  </button>
+                </AlbumPicker>
+              </div>
             </section>
 
             <section className="flex flex-col gap-2">

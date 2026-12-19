@@ -2,9 +2,10 @@ import { useMemo, useState, type ReactNode } from "react"
 import Lightbox, { type Slide } from "yet-another-react-lightbox"
 import Zoom from "yet-another-react-lightbox/plugins/zoom"
 import "yet-another-react-lightbox/styles.css"
-import { Info, RotateCw, Sparkles, Trash2 } from "lucide-react"
+import { ImageUp, Info, RotateCw, Sparkles, Trash2 } from "lucide-react"
+import { toast } from "sonner"
 
-import { usePhoto, type DeleteTarget } from "@/api/queries"
+import { usePhoto, useUpdateAlbum, type DeleteTarget } from "@/api/queries"
 import type { Photo } from "@/api/types"
 import { DeleteDialog } from "@/components/delete-dialog"
 import { PhotoInfo } from "@/components/photo-info"
@@ -63,10 +64,13 @@ export interface ViewerProps {
   onNavigate: (id: string) => void
   onNearEnd: () => void
   onSimilar: (id: string) => void
+  /** The album being shown, if any: offers using the photo as its cover. */
+  albumId?: string
 }
 
 /** Full-screen photo viewer with swipe, zoom and an info panel. */
-export default function Viewer({ id, photos, onClose, onNavigate, onNearEnd, onSimilar }: ViewerProps) {
+export default function Viewer({ id, photos, onClose, onNavigate, onNearEnd, onSimilar, albumId }: ViewerProps) {
+  const setCover = useUpdateAlbum(albumId ?? "")
   const [infoOpen, setInfoOpen] = useState(false)
   const [deleting, setDeleting] = useState<DeleteTarget | null>(null)
   const index = photos.findIndex((p) => p.id === id)
@@ -122,6 +126,13 @@ export default function Viewer({ id, photos, onClose, onNavigate, onNearEnd, onS
         toolbar={{
           buttons: [
             button("More like this", <Sparkles className="yarl__icon" />, () => onSimilar(id)),
+            ...(albumId
+              ? [
+                  button("Use as album cover", <ImageUp className="yarl__icon" />, () =>
+                    setCover.mutate({ cover_photo_id: id }, { onSuccess: () => toast.success("Album cover changed") }),
+                  ),
+                ]
+              : []),
             button("Info and tags", <Info className="yarl__icon" />, () => setInfoOpen(true)),
             button("Delete", <Trash2 className="yarl__icon" />, () => setDeleting({ ids: [id] })),
             "close",

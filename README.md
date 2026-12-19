@@ -172,6 +172,8 @@ erDiagram
     index_jobs ||--o| photos : "content_hash"
     photos ||--o{ photo_tags : ""
     tags ||--o{ photo_tags : ""
+    photos ||--o{ album_photos : ""
+    albums ||--o{ album_photos : ""
 
     crawled_files {
         text path PK
@@ -207,6 +209,17 @@ erDiagram
         bigint tag_id FK
         text source
     }
+    albums {
+        uuid id PK
+        text name
+        text description
+        uuid cover_photo_id FK
+    }
+    album_photos {
+        uuid album_id FK
+        uuid photo_id FK
+        float8 position
+    }
 ```
 
 The diagram shows the main columns only. See the [jobs](phalbum/internal/jobs/schema.sql) and
@@ -216,6 +229,8 @@ The diagram shows the main columns only. See the [jobs](phalbum/internal/jobs/sc
 - **Job status** moves `queued` → `processing` → `success` or `error`, with the reason in `message`.
 - **Tag `source`** records where a tag came from: `path` (folder names), `user`, or `auto`. Tag names
   are unique regardless of case.
+- **Albums** hold photos by id. Deleting a photo takes it out of its albums; deleting an album keeps
+  its photos.
 - **Object keys** use the first two hash characters as a prefix:
   `thumbnails/ab/abcdef….jpg` and `originals/ab/abcdef….jpg`. Because content never changes under a
   key, the API can serve images as cacheable forever.
@@ -228,7 +243,7 @@ generated from it. Everything is under `/api`:
 | Endpoint | Purpose |
 |---|---|
 | `GET /health` | Liveness: the database is reachable |
-| `GET /photos` | List or search: `q`, `similar_to`, `tags`, `from`, `to`, `min_px`, `max_px`, `min_bytes`, `max_bytes`, `sort`, `limit`, `offset` |
+| `GET /photos` | List or search: `q`, `similar_to`, `tags`, `album`, `from`, `to`, `min_px`, `max_px`, `min_bytes`, `max_bytes`, `sort`, `limit`, `offset` |
 | `POST /photos/search` | Search with an uploaded picture, up to 20 MB, plus the same filters |
 | `GET /photos/{id}`, `/thumbnail`, `/original` | A photo's details and images |
 | `POST /photos/{id}/tags`, `DELETE /photos/{id}/tags/{tagID}` | Tag or untag one photo |
@@ -237,6 +252,9 @@ generated from it. Everything is under `/api`:
 | `GET /features` | Which optional features the server has (image search, source deletion) |
 | `GET /years` | Photo counts per year, for the year jump bar |
 | `GET`/`POST /tags`, `PATCH`/`DELETE /tags/{id}` | Manage tags |
+| `GET`/`POST /albums`, `GET`/`PATCH`/`DELETE /albums/{id}` | Manage albums: name, description, cover |
+| `POST /albums/{id}/photos`, `POST /albums/{id}/photos/remove` | Add photos by id or by filter, or take them out |
+| `GET /albums/{id}/manifest` | An album's photos with their tags, for downloading it |
 
 ### Web app
 
@@ -247,6 +265,7 @@ Query for data and wouter for routing. `npm run build` writes `web/dist`, which 
 - All search filters live in the URL, so any search can be bookmarked or shared.
 - Select several photos by long-pressing on touch, or with the check mark or shift-click on desktop.
 - Tags are managed at `/tags`. `/admin` is reserved for a future administration UI.
+- Albums are listed at `/albums`. See [Albums](#albums).
 - Filter by size, using the longest side in pixels or the file size, to find icons and other small
   images, then delete them. See [Deleting photos](#deleting-photos).
 
@@ -312,8 +331,8 @@ machines must mount the NAS at the same location.
 
 - **No login.** Anyone who can reach the web app can view and edit the library, so don't expose it to
   the internet.
-- **No encryption in transit.** Postgres and S3 traffic is unencrypted. That's for a trusted LAN only;
-  use a VPN across networks.
+- **No encryption in transit** for Postgres and S3 traffic. That's for a trusted LAN only; use a VPN
+  across networks. The web app can be served over HTTPS; see [HTTPS](#https).
 - **HEIC and AVIF aren't decoded yet.** The crawler finds them, but their jobs fail with "unsupported
   format".
 - **Deleting a source file doesn't remove its photo** from the library.
@@ -512,6 +531,11 @@ Searches also take longer than on a PC.
 
 If the api runs out of memory, set `CLIP_DISABLE_VISION=true` in `.env`. That only disables
 searching by an uploaded picture. Text search and "more like this" keep working.
+Lowering `API_MAX_REBUILDS` to `1` (the Pi default) also helps when many thumbnails are being
+rebuilt at once.
+
+The viewer shows the thumbnail first and downloads only the original of the photo on screen. Closing
+the viewer or swiping away cancels the download, in the api too.
 
 If jobs fail, for example because the Pi was unreachable or restarting, queue them again from the PC:
 
@@ -520,10 +544,49 @@ cd docker/pc
 docker compose run --rm indexer -retry-failed -once
 ```
 
+## Albums
+
+An album is a set of photos with a name and a description. Create one at `/albums`, or select photos
+in the library and choose **Album** in the selection bar. Inside an album, every search and filter
+works on its photos only. Select photos there and choose **Remove** to take them out of the album
+(they stay in the library), and use **Use as album cover** in the viewer to pick its cover.
+
+**Download** saves the album as a zip, with the photos in album order plus `album.json` (the
+description, and each photo's original name, date, camera and tags) and `README.txt`. A photo that
+can't be read is skipped and listed in both files.
+
+The zip is built by the browser, not by the Pi. The Pi only serves the original files one at a time,
+as it does for the viewer, and nothing is compressed (photos don't compress anyway).
+- **Over HTTPS**, a service worker streams the zip straight to disk, so albums of any size work, and
+  the browser's download list shows the progress.
+- **Over plain HTTP**, browsers don't allow that, so the zip is built in memory first. That is
+  limited to albums up to 1 GB on a computer and 300 MB on a phone.
+
+## HTTPS
+
+Serving the web app over HTTPS is needed to download large albums (see [Albums](#albums)). In the
+Pi's `.env`, set `NGINX_CONF_FILE` to `docker/nginx/nginx-tls.conf` and `NGINX_CERTS_DIR` to a folder
+holding `fullchain.pem` and `privkey.pem`, then run `docker compose up -d`. Plain HTTP then redirects
+to HTTPS. Two ways to get a certificate:
+
+- **[mkcert](https://github.com/FiloSottile/mkcert)** creates a local certificate authority. Run
+  `mkcert -install` once, then `mkcert -cert-file fullchain.pem -key-file privkey.pem pi.local
+  192.168.1.20` with the Pi's names. Every device must trust the authority: copy `rootCA.pem` (from
+  `mkcert -CAROOT`) to phones and install it as a certificate profile.
+- **[Tailscale](https://tailscale.com/kb/1153/enabling-https)** gives each machine a name under
+  `ts.net` with a publicly trusted certificate, so nothing is installed on the devices, but they all
+  need Tailscale. On the Pi, `tailscale cert --cert-file fullchain.pem --key-file privkey.pem
+  <name>.<tailnet>.ts.net`, and repeat it monthly from cron (the certificate lasts 90 days), followed
+  by `docker compose exec nginx nginx -s reload`.
+
+The Pi 3's CPU has no AES instructions, so the configuration prefers ChaCha20-Poly1305, which is
+several times cheaper there. Encrypting still costs some CPU on every request.
+
 ## Deleting photos
 
 Delete photos from the viewer, from a selection, or with **Delete all matching…**, which deletes
-every photo that matches the current tag, date and size filters. For example, the **Icons
+every photo that matches the current tag, date and size filters. Inside an album it needs another
+filter too, so that it isn't mistaken for taking photos out of the album. For example, the **Icons
 (< 400 px)** size preset selects icons. A deletion removes the photo, its tags and its objects in
 S3. It keeps the photo's indexing job as a tombstone, so later crawls don't add it back.
 
@@ -558,6 +621,7 @@ directory. Values already in the environment win.
 | `CLIP_TEXT_MODELS_DIR` | | api | Multilingual text model; empty uses CLIP's English one. The Docker image sets it |
 | `ONNX_THREADS` | `0` (automatic) | api | ONNX Runtime threads |
 | `CLIP_DISABLE_VISION` | `false` | api | Don't load the image encoder, saving memory; disables searching by a picture |
+| `API_MAX_REBUILDS` | `2` (`1` in the Pi compose file) | api | Thumbnails rebuilt from source at once when storage has lost them; each decodes the full photo |
 | `API_ADDR` | `:8090` | api | Listen address |
 | `CORS_ORIGINS` | `*` | api | Allowed origins, comma-separated |
 

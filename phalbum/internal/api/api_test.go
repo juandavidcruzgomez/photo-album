@@ -38,6 +38,14 @@ type fakeLibrary struct {
 	matching []string         // ids returned by MatchingIDs
 	batches  []deletion       // DeletePhotos calls
 	queries  int              // SourcesOf and DeletePhotos calls
+
+	albumAdds []albumAdd // AddToAlbum calls
+}
+
+type albumAdd struct {
+	album  string
+	ids    []string
+	filter *library.Query
 }
 
 type deletion struct {
@@ -137,6 +145,55 @@ func (f *fakeLibrary) MatchingIDs(_ context.Context, q library.Query, after stri
 func (f *fakeLibrary) CountMatching(_ context.Context, q library.Query) (int, error) {
 	f.lastQuery = q
 	return len(f.matching), nil
+}
+
+func (f *fakeLibrary) ListAlbums(context.Context) ([]library.Album, error) {
+	return []library.Album{f.album(albumID)}, nil
+}
+func (f *fakeLibrary) GetAlbum(_ context.Context, id string) (library.Album, error) {
+	if id != albumID {
+		return library.Album{}, library.ErrNotFound
+	}
+	return f.album(id), nil
+}
+func (f *fakeLibrary) CreateAlbum(_ context.Context, name, desc string) (library.Album, error) {
+	if name == "" {
+		return library.Album{}, library.ErrEmptyAlbumName
+	}
+	return library.Album{ID: albumID, Name: name, Description: desc}, nil
+}
+func (f *fakeLibrary) UpdateAlbum(_ context.Context, id string, c library.AlbumChanges) (library.Album, error) {
+	a, err := f.GetAlbum(context.Background(), id)
+	if c.CoverPhotoID != nil && *c.CoverPhotoID != photoID {
+		return a, library.ErrCoverNotInAlbum
+	}
+	return a, err
+}
+func (f *fakeLibrary) DeleteAlbum(_ context.Context, id string) error {
+	_, err := f.GetAlbum(context.Background(), id)
+	return err
+}
+func (f *fakeLibrary) AddToAlbum(_ context.Context, id string, ids []string, q *library.Query) (int, error) {
+	f.albumAdds = append(f.albumAdds, albumAdd{id, ids, q})
+	return len(ids), nil
+}
+func (f *fakeLibrary) RemoveFromAlbum(_ context.Context, id string, ids []string) (int, error) {
+	return len(ids), nil
+}
+func (f *fakeLibrary) AlbumManifest(_ context.Context, id string) (*library.Manifest, error) {
+	a, err := f.GetAlbum(context.Background(), id)
+	if err != nil {
+		return nil, err
+	}
+	return &library.Manifest{Album: a, Photos: []library.ManifestPhoto{
+		{ID: photoID, Filename: "a.jpg", Size: 10, Tags: []string{"sea"}}}}, nil
+}
+
+const albumID = "22222222-2222-2222-2222-222222222222"
+
+func (f *fakeLibrary) album(id string) library.Album {
+	cover := photoID
+	return library.Album{ID: id, Name: "Holidays", Description: "By the sea", CoverPhotoID: &cover, Photos: 1, Bytes: 10}
 }
 
 func (f *fakeLibrary) Years(_ context.Context, q library.Query) ([]library.YearCount, error) {

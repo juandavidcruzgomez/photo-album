@@ -50,3 +50,24 @@ UPDATE photos p SET captured_at = COALESCE(p.taken_at,
     (SELECT min(f.mod_time) FROM crawled_files f WHERE f.content_hash = p.content_hash))
 WHERE p.captured_at IS NULL;
 CREATE INDEX IF NOT EXISTS photos_captured_at_idx ON photos (captured_at DESC NULLS LAST, id);
+
+-- Albums: hand-picked sets of photos with a description. A photo can be in
+-- several albums; deleting a photo removes it from them.
+CREATE TABLE IF NOT EXISTS albums (
+    id             uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    name           text NOT NULL,
+    description    text NOT NULL DEFAULT '',
+    cover_photo_id uuid REFERENCES photos ON DELETE SET NULL,  -- NULL: the newest photo
+    created_at     timestamptz NOT NULL DEFAULT now(),
+    updated_at     timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS album_photos (
+    album_id uuid NOT NULL REFERENCES albums ON DELETE CASCADE,
+    photo_id uuid NOT NULL REFERENCES photos ON DELETE CASCADE,
+    position double precision,  -- NULL: ordered by captured_at; set when reordered by hand
+    added_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (album_id, photo_id)
+);
+
+CREATE INDEX IF NOT EXISTS album_photos_photo_idx ON album_photos (photo_id);

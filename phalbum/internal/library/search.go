@@ -20,6 +20,7 @@ var ErrNotFound = errors.New("not found")
 type Query struct {
 	Embedding []float32
 	Tags      []string   // photos must have all of these (case-insensitive)
+	Album     string     // photos must be in this album (id)
 	From      *time.Time // captured_at >= From
 	Before    *time.Time // captured_at < Before
 	Ascending bool       // oldest first when listing; ignored when ranking by similarity
@@ -64,6 +65,7 @@ type Detail struct {
 	Paths       []string          `json:"paths"` // where the crawler found this content
 	HasOriginal bool              `json:"has_original"`
 	IndexedAt   time.Time         `json:"indexed_at"`
+	Albums      []AlbumRef        `json:"albums"` // the albums the photo is in
 }
 
 const resultColumns = `p.id::text, p.filename, p.width, p.height, p.captured_at, p.taken_at, COALESCE(p.camera_model, '')`
@@ -143,6 +145,10 @@ func whereClause(q Query, arg func(any) string) string {
 			SELECT pt.photo_id FROM photo_tags pt JOIN tags t ON t.id = pt.tag_id
 			WHERE lower(t.name) = ANY(%s)
 			GROUP BY pt.photo_id HAVING count(*) = %s)`, arg(tags), arg(len(tags))))
+	}
+	if q.Album != "" {
+		where = append(where, fmt.Sprintf(
+			"p.id IN (SELECT ap.photo_id FROM album_photos ap WHERE ap.album_id = %s::uuid)", arg(q.Album)))
 	}
 	if q.From != nil {
 		where = append(where, "p.captured_at >= "+arg(*q.From))
@@ -254,7 +260,17 @@ func (s *Store) Get(ctx context.Context, id string) (*Detail, error) {
 			return err
 		}
 		d.Tags = results[0].Tags
-		return nil
+		rows, err := tx.Query(ctx, `
+			SELECT a.id::text, a.name FROM album_photos ap JOIN albums a ON a.id = ap.album_id
+			WHERE ap.photo_id = $1 ORDER BY lower(a.name)`, id)
+		if err != nil {
+			return err
+		}
+		d.Albums, err = pgx.CollectRows(rows, pgx.RowToStructByPos[AlbumRef])
+		if d.Albums == nil {
+			d.Albums = []AlbumRef{}
+		}
+		return err
 	})
 	if err != nil {
 		return nil, notFound(err)

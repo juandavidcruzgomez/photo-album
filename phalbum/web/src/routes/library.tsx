@@ -5,6 +5,7 @@ import { ImageOff, Loader2, Trash2 } from "lucide-react"
 import { usePhotos, useYears, type DeleteTarget } from "@/api/queries"
 import type { Photo } from "@/api/types"
 import { ActiveFilters } from "@/components/active-filters"
+import { AlbumHeader } from "@/components/album-header"
 import { DeleteDialog } from "@/components/delete-dialog"
 import { PhotoGrid, type PhotoGridHandle } from "@/components/photo-grid"
 import { Button } from "@/components/ui/button"
@@ -112,12 +113,15 @@ export default function Library() {
   const showYears = !ranked && (years.data?.length ?? 0) > 1
 
   // --- Deleting everything that matches -----------------------------------
-  // Only for plain filters: a similarity search ranks the whole library.
+  // Only for plain filters: a similarity search ranks the whole library. An
+  // album alone doesn't offer it, so its photos aren't deleted by mistake
+  // instead of being taken out of the album.
   const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null)
-  const canDeleteMatching = !ranked && hasFilters(filters) && photos.length > 0
+  const canDeleteMatching = !ranked && hasFilters({ ...filters, album: "" }) && photos.length > 0
 
   return (
     <>
+      {filters.album && <AlbumHeader id={filters.album} />}
       <ActiveFilters>
         {canDeleteMatching && (
           <Button
@@ -143,7 +147,7 @@ export default function Library() {
             </Button>
           </Empty>
         ) : photos.length === 0 ? (
-          <Empty title="No photos" detail={ranked || hasFilters(filters) ? "Nothing matches these filters." : "The library is empty. Run the crawler and indexer to add photos."} />
+          <Empty title="No photos" detail={emptyText(filters.album, ranked || hasFilters({ ...filters, album: "" }))} />
         ) : (
           <div className={cn("transition-opacity", query.isPlaceholderData && "opacity-60")}>
             <PhotoGrid
@@ -174,6 +178,7 @@ export default function Library() {
             onClear={clearSelection}
             allSelected={selected.size === photos.length}
             onSelectAll={() => setSelected(new Set(photos.map((p) => p.id)))}
+            albumId={filters.album || undefined}
           />
         </Suspense>
       )}
@@ -187,11 +192,18 @@ export default function Library() {
             onNavigate={showPhoto}
             onNearEnd={nearEnd}
             onSimilar={similar}
+            albumId={filters.album || undefined}
           />
         </Suspense>
       )}
     </>
   )
+}
+
+function emptyText(album: string, filtered: boolean): string {
+  if (filtered) return "Nothing matches these filters."
+  if (album) return "This album is empty. Select photos in the library and choose Add to album."
+  return "The library is empty. Run the crawler and indexer to add photos."
 }
 
 function Empty({ title, detail, children }: { title: string; detail?: string; children?: ReactNode }) {
